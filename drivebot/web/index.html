@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>drivebot</title>
+<style>
+  :root { color-scheme: dark; --bg: #10151b; --panel: #18202af2; --line: #2b3745; --text: #e6edf3; --dim: #93a1b0; --brake: #ff5252; --go: #35d07f; --hold: #f4f7fa; --car: #4fd1ff; --goal: #ffd23f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  #map { display: block; width: 100vw; height: 100vh; cursor: crosshair; touch-action: none; }
+  #map.dragging { cursor: grabbing; }
+  aside, footer { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  aside { top: 12px; left: 12px; width: 252px; max-height: calc(100vh - 170px); overflow-y: auto; padding: 12px 14px; }
+  h1, h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+  h2 { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0 0 10px; }
+  dt { color: var(--dim); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  p { margin: 0 0 8px; color: var(--dim); font-size: 12.5px; }
+  button, select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #223041; color: var(--text); font: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { background: #2c3e54; }
+  button:focus-visible, select:focus-visible { outline: 2px solid var(--car); outline-offset: 2px; }
+  button:disabled { background: transparent; color: var(--dim); cursor: default; }
+  button[aria-pressed="true"] { background: #2d6396; border-color: #4f8fc9; }
+  #drive { width: 100%; margin-bottom: 8px; background: #24507a; font-weight: 600; }
+  #drive:disabled { background: transparent; }
+  #drive.stop { background: #8a2f2f; }
+  #note { min-height: 1.4em; margin: 0; color: var(--goal); }
+  .row { display: flex; gap: 6px; margin-bottom: 8px; }
+  .row > * { flex: 1; min-width: 0; }
+  label { display: block; color: var(--dim); font-size: 12.5px; }
+  label select { width: 100%; margin-top: 2px; }
+  .pedals { display: grid; grid-template-columns: 52px 1fr; gap: 5px 8px; align-items: center; margin-bottom: 8px; font-size: 12.5px; color: var(--dim); }
+  .bar { position: relative; height: 10px; border-radius: 3px; background: #0d1218; overflow: hidden; }
+  .bar i { position: absolute; top: 0; bottom: 0; }
+  footer { left: 12px; right: 12px; bottom: 12px; height: 136px; padding: 8px 12px; }
+  footer div { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--dim); }
+  .key::before { content: ""; display: inline-block; width: 14px; height: 4px; margin: 0 5px 3px 10px; background: var(--c); border-radius: 2px; }
+  #chart { display: block; width: 100%; height: 98px; margin-top: 4px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="map" aria-label="Map with the planned route"></canvas>
+<aside>
+  <h1 id="title">San Andreas</h1>
+  <dl>
+    <dt>Speed</dt><dd id="speed">–</dd>
+    <dt>Planned here</dt><dd id="target">–</dd>
+    <dt>Next corner</dt><dd id="corner">–</dd>
+    <dt>Brake in</dt><dd id="brakein">–</dd>
+    <dt>Route</dt><dd id="dist">–</dd>
+  </dl>
+  <div class="pedals">
+    <span>Pedal</span><div class="bar" id="pedal"><i></i></div>
+    <span>Steering</span><div class="bar" id="steer"><i></i></div>
+  </div>
+  <button id="drive" type="button" disabled>Drive there</button>
+  <p id="note" role="status"></p>
+  <section id="bench" hidden>
+    <h2>Testbench</h2>
+    <label>Route <select id="route"></select></label>
+    <div class="row" style="margin-top:8px">
+      <label>Style <select id="style"></select></label>
+      <label>Car <select id="car"></select></label>
+    </div>
+    <div class="row" id="factors">
+      <button type="button" data-f="0">Pause</button><button type="button" data-f="1">1×</button><button type="button" data-f="3">3×</button><button type="button" data-f="10">10×</button>
+    </div>
+    <div class="row">
+      <button type="button" id="block" aria-pressed="false">Add a block</button>
+      <button type="button" id="clear">Clear</button>
+    </div>
+    <div class="row"><button type="button" id="blind">Radar off for 2 s</button></div>
+    <dl><dt>Crashes</dt><dd id="crashes">0</dd><dt>Time</dt><dd id="time">–</dd></dl>
+  </section>
+  <p id="help">Click the map to set the destination. Drag to pan, scroll to zoom.</p>
+  <div class="row"><button type="button" id="follow" aria-pressed="true">Follow the car</button></div>
+</aside>
+<footer>
+  <div><span>Speed along the route, km/h</span><span><span class="key" style="--c:var(--go)">accelerate</span><span class="key" style="--c:var(--hold)">hold</span><span class="key" style="--c:var(--brake)">brake</span><span class="key" style="--c:var(--car)">driven</span></span></div>
+  <canvas id="chart" aria-label="Planned and driven speed along the route"></canvas>
+</footer>
+<script>
+const WORLD = 6000, HALF = 3000, $ = id => document.getElementById(id);
+const canvas = $('map'), ctx = canvas.getContext('2d'), chart = $('chart'), cx2 = chart.getContext('2d');
+const COLOR = { brake: '#ff5252', go: '#35d07f', hold: '#f4f7fa', car: '#4fd1ff', goal: '#ffd23f', ink: '#10151b' };
+const img = new Image(); img.src = '/map.png';
+let view = { cx: 0, cy: 0, scale: 0.15 }, zoomed = false;
+let state = {}, plan = { id: -1, points: [], corners: [], paths: null }, trail = [], driven = [], blockMode = false;
+
+const toScreen = (x, y) => [(x - view.cx) * view.scale + canvas.clientWidth / 2, (view.cy - y) * view.scale + canvas.clientHeight / 2];
+const toWorld = (sx, sy) => [(sx - canvas.clientWidth / 2) / view.scale + view.cx, view.cy - (sy - canvas.clientHeight / 2) / view.scale];
+const kind = a => a < -0.6 ? 'brake' : a > 0.6 ? 'go' : 'hold';
+const kmh = v => Math.round(v * 3.6);
+
+function fit(c, context) {
+  const dpr = window.devicePixelRatio || 1;
+  c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function resize() { fit(canvas, ctx); fit(chart, cx2); draw(); drawChart(); }
+
+function setPlan(p) {
+  const same = p.points.length && plan.points.length && Math.hypot(p.points[0][0] - plan.points[0][0], p.points[0][1] - plan.points[0][1]) < 5;
+  plan = p; driven = [];
+  if (!same && !state.driving) trail = [];
+  plan.paths = { brake: new Path2D(), go: new Path2D(), hold: new Path2D(), all: new Path2D() };
+  p.points.forEach(([x, y], i) => { i ? plan.paths.all.lineTo(x, y) : plan.paths.all.moveTo(x, y); });
+  for (let i = 0; i < p.points.length - 1; i++) {
+    const [x, y, , a] = p.points[i], q = p.points[i + 1], path = plan.paths[kind(a)];
+    path.moveTo(x, y); path.lineTo(q[0], q[1]);
+  }
+}
+
+function text(s, x, y, color, size = 12) {
+  ctx.font = `600 ${size}px system-ui`; ctx.lineJoin = 'round';
+  ctx.lineWidth = 4; ctx.strokeStyle = '#10151be6'; ctx.strokeText(s, x, y);
+  ctx.fillStyle = color; ctx.fillText(s, x, y);
+}
+
+function draw() {
+  const w = canvas.clientWidth, h = canvas.clientHeight, s = view.scale;
+  ctx.fillStyle = '#5b7699'; ctx.fillRect(0, 0, w, h);
+  if (img.complete && img.naturalWidth) {
+    const [x0, y0] = toScreen(-HALF, HALF);
+    ctx.imageSmoothingEnabled = s * WORLD / img.naturalWidth < 2;
+    ctx.drawImage(img, x0, y0, WORLD * s, WORLD * s);
+    if (s > 0.6) { ctx.fillStyle = '#10151b55'; ctx.fillRect(0, 0, w, h); }
+  }
+  if (plan.paths) {
+    ctx.save();
+    ctx.translate(w / 2, h / 2); ctx.scale(s, -s); ctx.translate(-view.cx, -view.cy);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(8 / s, 0.9); ctx.strokeStyle = '#10151bcc'; ctx.stroke(plan.paths.all);
+    ctx.lineWidth = Math.max(4.5 / s, 0.5);
+    for (const k of ['hold', 'go', 'brake']) { ctx.strokeStyle = COLOR[k]; ctx.stroke(plan.paths[k]); }
+    if (trail.length > 1) {
+      ctx.beginPath(); trail.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      ctx.lineWidth = Math.max(1.6 / s, 0.12); ctx.strokeStyle = COLOR.car; ctx.stroke();
+    }
+    ctx.restore();
+    if (s > 0.45) plan.corners.forEach(c => corner(c, s > 1.1));
+  }
+  (state.bench ? state.bench.blocks : []).forEach(([x, y, r]) => {
+    const [sx, sy] = toScreen(x, y), q = Math.max(5, r * s);
+    ctx.fillStyle = '#ff9d2e'; ctx.strokeStyle = COLOR.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.rect(sx - q, sy - q, 2 * q, 2 * q); ctx.fill(); ctx.stroke();
+  });
+  if (state.goal) {
+    const [sx, sy] = toScreen(state.goal.x, state.goal.y);
+    ctx.beginPath(); ctx.arc(sx, sy, 7, 0, 7); ctx.fillStyle = COLOR.goal; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = COLOR.ink; ctx.stroke();
+    text('Destination', sx + 11, sy + 4, COLOR.goal);
+  }
+  const p = state.position;
+  if (p) {
+    const [sx, sy] = toScreen(p.x, p.y), k = Math.max(1, s * 2.4 / 11);
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(-p.heading); ctx.scale(k, k);
+    ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 8); ctx.lineTo(0, 4); ctx.lineTo(-7, 8); ctx.closePath();
+    ctx.fillStyle = COLOR.car; ctx.fill(); ctx.lineWidth = 2 / k; ctx.strokeStyle = COLOR.ink; ctx.stroke(); ctx.restore();
+  }
+}
+
+function corner(c, detail) {
+  const [ax, ay] = toScreen(...c.apex);
+  if (ax < -80 || ay < -80 || ax > canvas.clientWidth + 80 || ay > canvas.clientHeight + 80) return;
+  ctx.beginPath(); ctx.arc(ax, ay, 4.5, 0, 7); ctx.fillStyle = COLOR.ink; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = COLOR.hold; ctx.stroke();
+  // label on the outside of the bend, where there is no road line
+  const pt = k => plan.points[Math.max(0, Math.min(plan.points.length - 1, k))], p0 = pt(c.index - 4), p1 = pt(c.index + 4);
+  let ox = c.apex[0] - (p0[0] + p1[0]) / 2, oy = c.apex[1] - (p0[1] + p1[1]) / 2; const on = Math.hypot(ox, oy) || 1; ox /= on; oy /= on;
+  ctx.textAlign = ox < 0 ? 'right' : 'left';
+  text(detail ? `${Math.abs(c.angle)}° ${c.angle > 0 ? 'left' : 'right'}, ${kmh(c.speed)} km/h` : `${kmh(c.speed)}`, ax + 14 * ox, ay - 18 * oy + 4, COLOR.hold);
+  ctx.textAlign = 'left';
+  if (c.distance < 4) return;
+  // brake board: a bar across the road where braking starts
+  const i = Math.max(0, c.index - Math.round(c.distance / plan.step)), a = plan.points[i], b = plan.points[Math.min(i + 1, plan.points.length - 1)];
+  const [bx, by] = toScreen(a[0], a[1]), t = Math.atan2(-(b[1] - a[1]), b[0] - a[0]) + Math.PI / 2, r = Math.max(9, 4.5 * view.scale);
+  ctx.beginPath(); ctx.moveTo(bx - r * Math.cos(t), by - r * Math.sin(t)); ctx.lineTo(bx + r * Math.cos(t), by + r * Math.sin(t));
+  ctx.lineWidth = 7; ctx.strokeStyle = COLOR.ink; ctx.stroke(); ctx.lineWidth = 4; ctx.strokeStyle = COLOR.brake; ctx.stroke();
+  if (detail) { ctx.textAlign = Math.abs(Math.cos(t)) < 0.5 ? 'center' : 'left'; text(`Brake, ${c.distance} m`, bx + Math.abs(Math.cos(t)) * (r + 8), by + Math.abs(Math.sin(t)) * (r + 16) + 4 * Math.abs(Math.cos(t)), '#ff9a9a'); ctx.textAlign = 'left'; }
+}
+
+function drawChart() {
+  const w = chart.clientWidth, h = chart.clientHeight, pts = plan.points;
+  cx2.clearRect(0, 0, w, h);
+  if (pts.length < 2) return;
+  const top = Math.max(60, ...pts.map(p => p[2] * 3.6)) * 1.1, tele = state.telemetry || {}, here = tele.plan === plan.id ? tele.index : 0;
+  // a window of 800 m around the car, or the whole route if shorter
+  const span = Math.min(pts.length - 1, Math.round(800 / plan.step)), from = Math.max(0, Math.min(pts.length - 1 - span, here - Math.round(span * 0.25)));
+  const X = i => 30 + (i - from) / span * (w - 34), Y = v => h - 14 - v * 3.6 / top * (h - 20);
+  cx2.font = '11px system-ui'; cx2.fillStyle = '#93a1b0'; cx2.strokeStyle = '#2b3745'; cx2.lineWidth = 1;
+  for (let v = 0; v < top; v += 40) { const y = Y(v / 3.6); cx2.beginPath(); cx2.moveTo(30, y); cx2.lineTo(w, y); cx2.stroke(); cx2.fillText(v, 2, y + 4); }
+  cx2.lineWidth = 2.5; cx2.lineCap = 'round';
+  let i = from;
+  while (i < from + span) {
+    const k = kind(pts[i][3]); cx2.beginPath(); cx2.moveTo(X(i), Y(pts[i][2]));
+    while (i < from + span && kind(pts[i][3]) === k) { i++; cx2.lineTo(X(i), Y(pts[i][2])); }
+    cx2.strokeStyle = COLOR[k]; cx2.stroke();
+  }
+  cx2.beginPath(); let open = false;
+  driven.forEach(([j, v]) => { if (j < from || j > from + span) { open = false; return; } open ? cx2.lineTo(X(j), Y(v)) : cx2.moveTo(X(j), Y(v)); open = true; });
+  cx2.lineWidth = 1.5; cx2.strokeStyle = COLOR.car; cx2.stroke();
+  if (state.driving) { cx2.beginPath(); cx2.moveTo(X(here), 0); cx2.lineTo(X(here), h - 14); cx2.setLineDash([3, 3]); cx2.stroke(); cx2.setLineDash([]); }
+  cx2.fillText(`${Math.round(from * plan.step)} m`, 30, h - 1); cx2.textAlign = 'right'; cx2.fillText(`${Math.round((from + span) * plan.step)} m`, w - 2, h - 1); cx2.textAlign = 'left';
+}
+
+function options(select, values, current) {
+  if (select.options.length !== values.length) select.replaceChildren(...values.map(v => new Option(v, v)));
+  if (document.activeElement !== select && current !== undefined) select.value = current;
+}
+function bar(el, value, color) {
+  const i = el.firstElementChild, v = Math.max(-1, Math.min(1, value));
+  i.style.left = `${50 + Math.min(0, v) * 50}%`; i.style.width = `${Math.abs(v) * 50}%`; i.style.background = color;
+}
+
+function render() {
+  const t = state.telemetry || {}, on = state.driving, c = on && t.corner;
+  $('speed').textContent = state.position ? `${kmh(state.speed)} km/h` : 'no position';
+  $('target').textContent = on && t.target !== undefined ? `${kmh(t.target)} km/h` : '–';
+  $('corner').textContent = c ? `${Math.abs(c.angle)}° ${c.angle > 0 ? 'left' : 'right'}, ${kmh(c.speed)} km/h` : '–';
+  $('brakein').textContent = !c ? '–' : c.to_brake > 0 ? `${c.to_brake} m` : `now, apex in ${c.to_apex} m`;
+  $('brakein').style.color = c && c.to_brake <= 0 ? COLOR.brake : '';
+  $('dist').textContent = state.route ? `${(state.route.length / 1000).toFixed(2)} km, ${Math.floor(state.route.seconds / 60)}:${String(Math.round(state.route.seconds % 60)).padStart(2, '0')}` : '–';
+  bar($('pedal'), on ? t.pedal || 0 : 0, (t.pedal || 0) < 0 ? COLOR.brake : COLOR.go);
+  bar($('steer'), on ? -(t.steer || 0) : 0, COLOR.car);
+  const d = $('drive');
+  d.hidden = state.can_drive === false; d.disabled = !on && !(state.position && state.route);
+  d.textContent = on ? 'Stop' : 'Drive there'; d.classList.toggle('stop', !!on);
+  $('note').textContent = state.note || (!state.position ? 'Waiting for the game and its radar.' : !state.goal ? 'Click a destination.' : !state.route ? 'No drivable route there.' : on && !state.bench ? 'Driving. Keep the game window in front.' : '');
+  const b = state.bench;
+  $('bench').hidden = !b;
+  if (b) {
+    $('title').textContent = 'Testbench, no game'; $('help').textContent = 'Click the map to set the destination, Shift+click to place the car. Drag to pan, scroll to zoom.';
+    options($('route'), ['choose…', ...b.routes]); options($('style'), b.styles, b.style); options($('car'), b.cars, b.car);
+    document.querySelectorAll('#factors button').forEach(x => x.setAttribute('aria-pressed', b.paused ? x.dataset.f === '0' : +x.dataset.f === b.factor));
+    $('crashes').textContent = b.crashes; $('time').textContent = `${Math.floor(b.time / 60)}:${String(Math.floor(b.time % 60)).padStart(2, '0')}`;
+  }
+  draw(); drawChart();
+}
+
+async function send(path, body) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.ok) await take(await res.json());
+}
+const bench = body => send('/api/bench', body);
+
+async function take(next) {
+  const was = state; state = next;
+  if (state.plan_id !== plan.id) setPlan(await (await fetch('/api/plan')).json());
+  const p = state.position, last = trail[trail.length - 1];
+  if (p) {
+    if (last && Math.hypot(p.x - last[0], p.y - last[1]) > 120) trail = [];
+    if (!last || Math.hypot(p.x - last[0], p.y - last[1]) > 0.5) trail.push([p.x, p.y]);
+    if (trail.length > 20000) trail.splice(0, 5000);
+    if (state.driving && state.telemetry.plan === plan.id) driven.push([state.telemetry.index, state.speed]);
+    if ($('follow').getAttribute('aria-pressed') === 'true') {
+      if (state.driving && !was.driving && !zoomed) { view.scale = 2.2; zoomed = true; }
+      if (state.driving) { view.cx = p.x; view.cy = p.y; }
+    }
+  }
+  render();
+}
+let busy = false;
+async function poll() {
+  if (busy) return; busy = true;
+  try { const res = await fetch('/api/state'); if (res.ok) await take(await res.json()); } catch (e) { $('note').textContent = 'The program is not running.'; }
+  busy = false;
+}
+
+$('drive').onclick = () => { if (!state.driving) trail = []; send('/api/drive', { on: !state.driving }); };
+$('route').onchange = e => { if (e.target.selectedIndex) { trail = []; zoomed = false; $('follow').setAttribute('aria-pressed', 'true'); bench({ route: e.target.value }); } e.target.blur(); };
+$('style').onchange = e => { bench({ style: e.target.value }); e.target.blur(); };
+$('car').onchange = e => { bench({ car: e.target.value }); e.target.blur(); };
+$('clear').onclick = () => bench({ clear: true });
+$('blind').onclick = () => bench({ blind: 2 });
+$('block').onclick = e => { blockMode = !blockMode; e.target.setAttribute('aria-pressed', blockMode); };
+$('follow').onclick = e => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true');
+document.querySelectorAll('#factors button').forEach(b => b.onclick = () => bench(b.dataset.f === '0' ? { paused: true } : { paused: false, factor: +b.dataset.f }));
+
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  drag.moved = true; canvas.classList.add('dragging'); $('follow').setAttribute('aria-pressed', 'false');
+  view.cx -= dx / view.scale; view.cy += dy / view.scale; drag.x = e.clientX; drag.y = e.clientY; draw();
+});
+canvas.addEventListener('pointerup', e => {
+  const click = drag && !drag.moved; drag = null; canvas.classList.remove('dragging');
+  if (!click) return;
+  const [x, y] = toWorld(e.clientX, e.clientY);
+  if (Math.abs(x) > HALF || Math.abs(y) > HALF) return;
+  if (state.bench && blockMode) return bench({ block: { x, y } });
+  if (e.shiftKey) { trail = []; return state.bench ? bench({ place: { x, y } }) : send('/api/start', { x, y }); }
+  send('/api/goal', { x, y });
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault(); zoomed = true;
+  const [wx, wy] = toWorld(e.clientX, e.clientY);
+  view.scale = Math.min(14, Math.max(0.05, view.scale * Math.exp(-e.deltaY * 0.0015)));
+  const [nx, ny] = toWorld(e.clientX, e.clientY); view.cx += wx - nx; view.cy += wy - ny; draw();
+}, { passive: false });
+window.addEventListener('resize', resize);
+img.onload = draw;
+view.scale = Math.min(window.innerWidth, window.innerHeight) / WORLD * 0.95;
+resize(); poll(); setInterval(poll, 100);
+</script>
+</body>
+</html>

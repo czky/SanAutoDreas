@@ -1,0 +1,22 @@
+# Benchmark routes: world coordinates in metres, x east and y north, map centre at 0, 0.
+# Add your own: the web map shows the coordinates of every point you click.
+
+[ls-downtown]            # city grid with right-angle corners
+start = [1480, -1730]
+goal = [917, -1385]
+
+[sf-hills]               # steep streets
+start = [-2000, 300]
+goal = [-2809, 236]
+
+[lv-strip]               # wide boulevards
+start = [2040, 900]
+goal = [2140, 2400]
+
+[ls-lv-motorway]         # motorway and ramps
+start = [1700, -700]
+goal = [1740, 700]
+
+[ls-to-sf]               # long: city, country roads, coast
+start = [1480, -1730]
+goal = [-2000, 300]

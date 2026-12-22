@@ -1,0 +1,4 @@
+turn_rate = 1.06
+min_radius = 5.0
+steer_lag = 0.20
+steer_delay = 0.05

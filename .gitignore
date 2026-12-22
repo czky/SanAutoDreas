@@ -1,0 +1,10 @@
+# The game and everything built from its files stay out of the repository.
+/GTA San Andreas/
+/build/
+
+# Local settings and environment
+/config.toml
+/.venv/
+/.claude/
+__pycache__/
+*.pyc
