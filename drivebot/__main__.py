@@ -30,6 +30,8 @@ def main() -> None:
     p.add_argument("--spread", type=float, default=0.15, help="how far the car may differ from its profile")
     p.add_argument("--trouble", action="store_true", help="add walls, blocked roads and moments without radar")
     p.add_argument("--vision", action="store_true", help="draw the radar and read it back every tick (slower)")
+    p = sub.add_parser("tune", help="search for the fastest safe [drive] settings for your car, in the simulator")
+    p.add_argument("--seconds", type=float, default=60.0, help="how long to search")
     p = sub.add_parser("benchmark", help="drive the routes in the real game and score them")
     p.add_argument("routes", nargs="*", help="route names (default: all)")
     p.add_argument("--label", default="run", help="name for these results in build/benchmark.json")
@@ -66,6 +68,10 @@ def main() -> None:
             settings = with_style(SETTINGS, args.style) if args.style else SETTINGS
             if not sim(settings, args.routes, args.random, args.seed, args.spread, args.vision, args.trouble):
                 raise SystemExit(1)
+        elif args.command == "tune":
+            from . import SETTINGS
+            from .harness.tune import main as tune
+            tune(SETTINGS, args.seconds)
         elif args.command == "benchmark":
             from .harness.benchmark import main as benchmark
             benchmark(args.routes, args.label)

@@ -32,9 +32,12 @@ class DriveSettings:
     corner_speed: float = 4.5        # never plan slower than this, except to stop
     cornering: float = 5.0           # sideways acceleration allowed in bends
     braking: float = 4.5             # deceleration assumed when planning to slow down
+    cresting: float = 7.0            # how hard to take the tops of hills, m/s^2; the car takes off at about 20
+    steering: float = 0.75           # share of the car's turning ability a planned bend may use
     lane_offset: float = 2.5         # right of the centre line on two-way roads; negative drives on the left
     line_width: float = 1.3          # how far the racing line may move from the lane's centre; 0 stays centred
-    lookahead_min: float = 6.0       # aim point distance at walking pace
+    tracking: float = 1.6            # how firmly it holds the line, 1/s: higher is tighter but more nervous
+    lookahead_min: float = 6.0       # aim point when getting back to the line, at walking pace
     lookahead_time: float = 0.75     # plus this many seconds of travel
     arrive_within: float = 8.0
     off_route: float = 30.0          # this far from the line, plan a new route
@@ -45,6 +48,9 @@ STYLES: dict[str, dict[str, float]] = {
     "normal": {},
     "fast": dict(highway_speed=36.0, road_speed=22.0, minor_speed=11.0, cornering=6.5, braking=6.0),
     "race": dict(highway_speed=45.0, road_speed=27.0, minor_speed=13.0, cornering=8.0, braking=12.0, line_width=1.6),
+    # No limits of its own: whatever the car profile says the car can do.
+    "max": dict(highway_speed=90.0, road_speed=90.0, minor_speed=25.0, cornering=50.0, braking=50.0, steering=0.74,
+                line_width=1.8, tracking=1.4, cresting=11.0),
 }
 
 
@@ -52,12 +58,16 @@ STYLES: dict[str, dict[str, float]] = {
 class CarProfile:
     """How a vehicle answers the steering keys. `python -m drivebot calibrate` measures one."""
     name: str = "default"
-    turn_rate: float = 1.0           # rad/s with the steering key held
+    turn_rate: float = 1.0           # rad/s at town speeds with full (pulsed) steering
+    fast_turn: float = 14.0          # m/s^2: at speed v full steering turns it fast_turn / v
     min_radius: float = 5.0          # metres, tightest turn at low speed
     steer_lag: float = 0.25          # seconds for the turn to build up
     steer_delay: float = 0.1         # seconds before it starts
     accel: float = 7.0               # m/s^2 at full throttle from low speed
     brake: float = 8.0               # m/s^2 at full brake
+    grip: float = 10.0               # m/s^2 sideways before it slides
+    top_speed: float = 55.0          # m/s
+    slip: float = 0.0                # radians the nose turns in beyond the direction of travel, per m/s^2 sideways
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,7 @@ class KeySettings:
     brake: str = "s"
     left: str = "a"
     right: str = "d"
+    handbrake: str = "space"
     enter_vehicle: str = "f"
 
 

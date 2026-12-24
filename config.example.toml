@@ -1,7 +1,7 @@
 # Copy this file to config.toml and change what you like. Everything is optional;
 # the values shown are the defaults of the "normal" style.
 
-style = "normal"          # "calm", "normal", "fast" or "race": sets everything under [drive]
+style = "normal"          # "calm", "normal", "fast", "race" or "max": sets everything under [drive]
 car = "default"           # a profile from cars/, made with: python -m drivebot calibrate NAME
 
 [game]
@@ -18,9 +18,12 @@ minor_speed = 9.0
 corner_speed = 4.5        # slowest speed planned for a bend
 cornering = 5.0           # sideways acceleration allowed in bends, m/s2
 braking = 4.5             # deceleration planned for, m/s2
+cresting = 7.0            # how hard to take hilltops, m/s2; the car takes off at about 20
+steering = 0.75           # share of the car's turning ability a planned bend may use
 lane_offset = 2.5         # right of the centre line; negative drives on the left
 line_width = 1.3          # racing line: metres it may use either side of the lane's centre
-lookahead_min = 6.0       # steering aim point: shorter is tighter, longer is smoother
+tracking = 1.6            # how firmly it holds the line: higher is tighter but more nervous
+lookahead_min = 6.0       # aim point used to get back to the line
 lookahead_time = 0.75
 arrive_within = 8.0
 off_route = 30.0          # this far from the line, plan a new route
@@ -30,6 +33,7 @@ accelerate = "w"
 brake = "s"
 left = "a"
 right = "d"
+handbrake = "space"
 enter_vehicle = "f"
 
 [web]

@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import BUILD_DIR, GAME_DIR, ROOT, SETTINGS, capture
 from ..paths import load_graph
-from ..route import drive_line, find_route
+from ..planner import plan_drive
 from .bench import Bench
 from .scoring import ROUTES_FILE, score
 
@@ -31,23 +31,25 @@ def api(port: int, path: str, body=None) -> dict:
 
 
 def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
-    route = find_route(graph, graph.nearest(*spec["start"]), graph.nearest(*spec["goal"]))
-    line = drive_line(graph, route.nodes, SETTINGS.drive, min_radius=SETTINGS.car.min_radius)
+    route, plan = plan_drive(graph, graph.nearest(*spec["start"]), graph.nearest(*spec["goal"]), SETTINGS.drive, SETTINGS.car)
+    line = plan.line
     d = line[3, :2] - line[0, :2]
     bench.place_car(float(line[0, 0]), float(line[0, 1]), float(route.points[0, 2]), math.atan2(-d[0], d[1]))
-    out = {"route": name, "length_m": round(route.length)}
+    out = {"route": name, "length_m": round(route.length), "planned_s": round(plan.seconds)}
     vehicle, deadline = bench.vehicle, time.monotonic() + 30
     while True:                                   # wait for the loop to find the car at its new place
         pos = api(port, "/api/state")["position"]
         if pos and math.hypot(pos["x"] - line[0, 0], pos["y"] - line[0, 1]) < 30:
             break
         if time.monotonic() > deadline:
-            return out | {"result": "not localized"}
+            return out | {"result": "radar covered by another window" if capture.is_covered(bench.hwnd) else "not localized"}
         time.sleep(0.3)
     api(port, "/api/goal", {"x": spec["goal"][0], "y": spec["goal"][1]})
     api(port, "/api/drive", {"on": True})
 
     log, away, tipped, result, others, looked = [], 0.0, 0.0, "timeout", 0, 0.0
+    exact = open(BUILD_DIR / f"truth_{name}.csv", "w")
+    exact.write("t,x,y,z,heading,vx,vy,vz,range,health\n")
     last = t0 = time.monotonic()
     while time.monotonic() - t0 - away < 60 + route.length / 4:
         now = time.monotonic()
@@ -62,6 +64,9 @@ def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
         else:
             truth = bench.game.truth()
             log.append((now - away, truth.x, truth.y, truth.heading, truth.speed))
+            exact.write(f"{now:.3f},{truth.x:.2f},{truth.y:.2f},{truth.z:.2f},{truth.heading:.4f},"
+                        f"{truth.velocity[0]:.2f},{truth.velocity[1]:.2f},{truth.velocity[2]:.2f},"
+                        f"{truth.radar_range:.0f},{bench.health():.0f}\n")
             if now - looked > 1.0:                 # other vehicles on the move: should be none without traffic
                 looked, others = now, max(others, bench.game.vehicles()[1] - (truth.speed > 1.0))
             tipped = 0.0 if bench.upright() else tipped + now - last
@@ -72,7 +77,8 @@ def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
                 result = "arrived"
                 break
         last = now
-        time.sleep(0.1)
+        time.sleep(0.025)
+    exact.close()
     health = bench.health()
     api(port, "/api/drive", {"on": False})
     log = np.array(log)

@@ -1,6 +1,9 @@
-turn_rate = 1.15
-min_radius = 5.0
-steer_lag = 0.20
-steer_delay = 0.10
-accel = 11.4
-brake = 25.1
+turn_rate = 1.34
+min_radius = 7.6
+fast_turn = 20.7
+steer_lag = 0.25
+steer_delay = 0.05
+accel = 12.6
+brake = 25.8
+grip = 24.6
+top_speed = 64

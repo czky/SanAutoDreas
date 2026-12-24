@@ -13,14 +13,16 @@ no machine learning to train.
   in the way, or takes another road.
 - **Tests itself** without the game, in the browser or over hundreds of random routes in seconds.
 
-Measured in the game, in a calibrated Infernus without traffic. No run had any damage:
+Measured in the game, in a calibrated Infernus without traffic:
 
-| Route | Style | Length | Time | Average | Furthest off its line |
-|---|---|---|---|---|---|
-| Downtown Los Santos | fast | 965 m | 53 s | 64 km/h | 2.5 m |
-| Downtown Los Santos | race | 965 m | 47 s | 72 km/h | 3.4 m |
-| San Fierro hills | fast | 966 m | 52 s | 66 km/h | 2.6 m |
-| Los Santos to Las Venturas | fast | 3,273 m | 161 s | 73 km/h | 3.5 m |
+| Route | Style | Length | Time | Average | Top speed | Damage |
+|---|---|---|---|---|---|---|
+| Downtown Los Santos | fast | 965 m | 53 s | 64 km/h | 86 km/h | none |
+| Downtown Los Santos | max | 965 m | 34 s | 98 km/h | 170 km/h | none |
+| Los Santos to Las Venturas | fast | 3,273 m | 161 s | 73 km/h | 130 km/h | none |
+| Los Santos to Las Venturas | max | 3,273 m | 103 s | 112 km/h | 211 km/h | a scrape |
+| San Fierro hills | fast | 966 m | 52 s | 66 km/h | 84 km/h | none |
+| San Fierro hills | max | 966 m | 35-45 s | 78-100 km/h | 181 km/h | crashed at the same bend twice, still arrived |
 
 ## Limits
 
@@ -57,9 +59,10 @@ Set `dir` under `[game]` in `config.toml` to your game folder, then build the ma
 | `python -m drivebot watch` | The same map with live position only; never presses a key |
 | `python -m drivebot testbench` | Live testbench in the browser, without the game |
 | `python -m drivebot sim` | Drives many routes without the game and scores them |
+| `python -m drivebot tune` | Searches for the fastest safe settings for your car, without the game |
 | `python -m drivebot benchmark` | The same routes in the real game |
 | `python -m drivebot car infernus` | Has the game park a car of that name and gets in |
-| `python -m drivebot calibrate NAME` | Measures the current car's steering, acceleration and brakes |
+| `python -m drivebot calibrate NAME` | Measures the current car's steering, acceleration, brakes, grip and top speed |
 
 Get into a car, run `drive`, click a destination, press **Drive there** and click the game window.
 Keys are only sent while the game is in front. If you switch away, the game pauses and the drive
@@ -70,7 +73,8 @@ continues when you come back.
 Everything is in `config.toml`; [config.example.toml](config.example.toml) lists every setting with its
 default. Misspelled settings are reported, not ignored.
 
-- **Style:** `style = "calm"`, `"normal"`, `"fast"` or `"race"`. Any value under `[drive]` overrides the style.
+- **Style:** `style = "calm"`, `"normal"`, `"fast"`, `"race"` or `"max"`. `max` has
+  no limits of its own and uses everything the car profile allows, so calibrate first. Any value under `[drive]` overrides the style.
 - **Car:** sit in a car, run `calibrate mycar`, then set `car = "mycar"`. Profiles are small files in `cars/`.
 - **Side of the road:** a negative `lane_offset` drives on the left.
 - **Keys, window, monitor, port:** `[keys]`, `[game]`, `[web]`.
@@ -110,7 +114,7 @@ Unit tests (those that need the game's files skip themselves without them):
 |---|---|
 | `minimap.py`, `tracker.py` | Radar picture to position and heading |
 | `radar.py`, `paths.py` | Map, sprites and road graph from the game's files |
-| `route.py` | Route search and the racing line |
+| `route.py`, `planner.py` | Route search and the racing line; picks the fastest of several complete plans |
 | `driver.py` | Racing plan, steering, pedals, key pulses |
 | `pilot.py` | What to do each tick, and recovery from trouble |
 | `drive.py`, `server.py`, `web/` | The live loop and the web map |

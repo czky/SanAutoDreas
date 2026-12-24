@@ -18,6 +18,9 @@ from .config import Settings
 from .driver import Command, KeyMixer, MotionEstimator, RouteFollower
 from .server import AppState
 
+BELIEVE = 0.45          # share of the gap to a new position reading taken per tick
+ODD = 2.5               # metres; a reading further off than this is probably wrong
+ODD_FOR = 0.4           # seconds such readings must persist before they are believed
 RECKON = 0.8            # seconds to keep driving on estimated position
 STUCK_AFTER = 1.5       # seconds without PROGRESS metres of movement
 PROGRESS = 1.0
@@ -41,10 +44,11 @@ class Pilot:
     def __init__(self, state: AppState, settings: Settings):
         self._state, self._car = state, settings.car
         self._mixer, self._motion = KeyMixer(settings.keys), MotionEstimator()
-        self._brake_key = settings.keys.brake
+        self._brake_key, self._handbrake = settings.keys.brake, settings.keys.handbrake
         self.speed = self.turn_rate = 0.0
         self.pose: tuple[float, float, float] | None = None
         self._seen = self._now = 0.0
+        self._odd_since: float | None = None
         self.stop()
 
     def stop(self) -> None:
@@ -71,8 +75,9 @@ class Pilot:
             if self._reverse or self.speed < 1.0:
                 push = 0.0
             self.speed, self.turn_rate = self._motion.update(now, fix.x, fix.y, facing, push)
-            self.pose, self._seen = (fix.x, fix.y, facing), now
-            state.report(fix.x, fix.y, facing, self.speed)
+            x, y = self._fuse(now, dt, fix.x, fix.y, facing)
+            self.pose, self._seen = (x, y, facing), now
+            state.report(x, y, facing, self.speed)
         if not state.driving:
             if self.follower is not None or self._trouble:
                 self.stop()
@@ -87,12 +92,45 @@ class Pilot:
                 self._anchor = None
                 if self._reverse:
                     return set()                    # crawling backwards already: just let go
-                # the brake key reverses once the car stands, so let go when it must have stopped
-                return {self._brake_key} if blind < RECKON + 1.3 * self.speed / self._car.brake else set()
+                # the brake key reverses once the car stands, so the handbrake does the last part
+                hard = blind < RECKON + 0.9 * self.speed / self._car.brake
+                return {self._brake_key if hard else self._handbrake}
             x, y, facing = self.pose
-            self.pose = (x - math.sin(facing) * self.speed * dt, y + math.cos(facing) * self.speed * dt,
+            if self.follower is not None and not self._reverse:
+                # the last turn rate fades into the one the road asks for
+                road = float(self.follower.plan.curvature[self.follower.index]) * self.speed
+                self.turn_rate += (road - self.turn_rate) * min(1.0, dt / 0.25)
+            way = facing - self._slip()
+            self.pose = (x - math.sin(way) * self.speed * dt, y + math.cos(way) * self.speed * dt,
                          facing + self.turn_rate * dt)
         return self._drive(now)
+
+    def _slip(self) -> float:
+        """How far the nose points into the bend beyond the direction of travel."""
+        return max(-0.15, min(0.15, self._car.slip * self.turn_rate * self.speed))
+
+    def _fuse(self, now: float, dt: float, x: float, y: float, facing: float) -> tuple[float, float]:
+        """Blends a position reading with where the car should be by its own motion.
+
+        Single readings can be metres off; the car cannot jump. Readings that
+        disagree are held back unless they keep saying the same thing.
+        """
+        if self.pose is None or now - self._seen > 1.0:
+            self._odd_since = None
+            return x, y
+        px, py, before = self.pose
+        mid = before + math.remainder(facing - before, math.tau) / 2 - self._slip()
+        px, py = px - math.sin(mid) * self.speed * dt, py + math.cos(mid) * self.speed * dt
+        gap = math.hypot(x - px, y - py)
+        if gap > ODD + 0.03 * abs(self.speed):
+            self._odd_since = self._odd_since or now
+            if gap > 30.0 or now - self._odd_since > ODD_FOR:
+                self._odd_since = None
+                return x, y
+            share = 0.08
+        else:
+            self._odd_since, share = None, BELIEVE
+        return px + share * (x - px), py + share * (y - py)
 
     def _drive(self, now: float) -> set[str]:
         state, (x, y, facing) = self._state, self.pose

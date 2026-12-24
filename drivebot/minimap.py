@@ -143,11 +143,12 @@ def arrow_templates(sprite: np.ndarray, geom: Geometry, size: float = ARROW_SIZE
     return out, left, top
 
 
-def arrow_angle(crop: np.ndarray, templates) -> float | None:
+def arrow_angle(crop: np.ndarray, templates, near: float | None = None) -> float | None:
     """Player heading relative to the camera, radians, counter-clockwise positive.
 
     The arrow at the radar centre is the game's own sprite, turned by the
-    difference between where the player faces and where the camera looks.
+    difference between where the player faces and where the camera looks. Given
+    the angle it had a moment ago (`near`), only similar ones are tried.
     """
     bank, left, top = templates
     side, pad = bank[0][0].shape[0], 1
@@ -155,8 +156,17 @@ def arrow_angle(crop: np.ndarray, templates) -> float | None:
     if area.shape[:2] != (side + 2 * pad, side + 2 * pad):
         return None
     grey = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-    scores = np.array([float(masked_zncc(grey, t, m).max()) for t, m in bank])
+    n = len(bank)
+    tried = range(n)
+    if near is not None:
+        middle = round(math.degrees(near + ARROW_BIAS) / _ARROW_STEP)
+        tried = [(middle + k) % n for k in range(-5, 6)]
+    scores = np.full(n, -1.0)
+    for k in tried:
+        scores[k] = masked_zncc(grey, *bank[k]).max()
     i = int(scores.argmax())
+    if near is not None and (scores[i] < 0.8 or i in (tried[0], tried[-1])):
+        return arrow_angle(crop, templates)           # it moved further than expected
     if scores[i] < ARROW_MIN_SCORE:
         return None
     lo, hi = scores[i - 1], scores[(i + 1) % len(scores)]
@@ -265,6 +275,20 @@ class Localizer:
                                float(WORLD_MAX - (row + 0.5) * METRES_PER_PX), heading, rng, score)
         return best
 
+    def _zoom(self, crop, geom, fix: Fix, step: float = 4.0) -> Fix:
+        """Sharpens the range between the steps tried, and the position with it."""
+        sides = [self._search(crop, geom, [fix.heading], (fix.range + d,), (fix.x, fix.y), 15.0) for d in (-step, step)]
+        if None in sides or max(s.score for s in sides) >= fix.score:
+            better = max((s for s in sides if s is not None), key=lambda s: s.score, default=fix)
+            return better if better.score > fix.score else fix
+        lo, hi = sides
+        t = 0.5 * (lo.score - hi.score) / (lo.score - 2 * fix.score + hi.score)        # peak of a parabola, -0.5..0.5
+        end = hi if t > 0 else lo
+        fix.x += abs(t) * (end.x - fix.x)
+        fix.y += abs(t) * (end.y - fix.y)
+        fix.range += t * step
+        return fix
+
     def _find_rotation(self, crop, geom) -> Fix | None:
         """Position and rotation with no help from the N marker or an earlier fix, for a slow or parked car."""
         found = []
@@ -310,6 +334,11 @@ class Localizer:
             near = (prior.x, prior.y)
             if heading is not None:
                 best = self._search(crop, geom, [heading], ranges, near, search_m)
+            if heading is not None and (best is None or best.score < GOOD_SCORE):
+                # after a crash the radar zooms in at once, far outside the usual steps
+                other = self._search(crop, geom, [heading], (180.0, 200.0, 222.0, 245.0, 270.0, 300.0, 330.0), near, 40.0)
+                if other is not None and (best is None or other.score > best.score):
+                    best = other
             if best is None or best.score < GOOD_SCORE:
                 turns = [prior.heading + math.radians(d) for d in (0, -4, 4, -8, 8, -13, 13, -19, 19)]
                 other = self._search(crop, geom, turns, (prior.range,), near, 40.0)
@@ -317,10 +346,15 @@ class Localizer:
                     best = self._refine(crop, geom, other)
         if best is None or best.score < 0.3:
             return None
+        if prior is not None and RANGE_ON_FOOT < best.range < RANGE_MAX:
+            best = self._zoom(crop, geom, best)
         key = (round(geom.cx, 2), round(geom.cy, 2), round(geom.ax, 2), round(geom.ay, 2))
         if key not in self._arrows:
             self._arrows[key] = arrow_templates(self._centre, geom)
-        turn = arrow_angle(crop, self._arrows[key])
+        near = None
+        if prior is not None and prior.facing is not None:
+            near = math.remainder(prior.facing - prior.heading, math.tau)
+        turn = arrow_angle(crop, self._arrows[key], near)
         best.heading = math.remainder(best.heading, math.tau)
         if turn is not None:
             best.facing = math.remainder(best.heading + turn, math.tau)

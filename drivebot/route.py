@@ -10,10 +10,9 @@ import numpy as np
 from .config import DriveSettings
 from .paths import RoadGraph
 
-# Cruise speeds in m/s used only to rank routes, not to drive.
-SPEED_HIGHWAY = 30.0
-SPEED_ROAD = 17.0
-SPEED_MINOR = 8.0
+# Average speeds on motorways, roads and minor roads, m/s, assumed when searching. Which fits
+# depends on the corners of the route, so the planner tries them all and times each result.
+RANKINGS = ((30.0, 17.0, 8.0), (30.0, 25.0, 10.0), (45.0, 20.0, 9.0), (55.0, 35.0, 10.0))
 TIGHT_RADIUS = 6.0    # metres; corners tighter than this are avoided when possible
 
 
@@ -49,7 +48,21 @@ def _racing_line(pts: np.ndarray, width: float, rounds: int = 600) -> np.ndarray
         p[2:-2] -= (bend[:-2] - 2 * bend[1:-1] + bend[2:]) / 16
         move = p - lane[:, :2]
         p = lane[:, :2] + move * np.minimum(1.0, width / np.maximum(np.linalg.norm(move, axis=1), 1e-9))[:, None]
-    return _resample(np.column_stack([p, lane[:, 2]]))
+    return _resample(np.column_stack([p, lane[:, 2:]]))
+
+
+def _hilltops(pts: np.ndarray, cresting: float) -> np.ndarray:
+    """Lowers the speed cap (third column) where the road (height in the fourth) drops away under the car."""
+    k = 7                                            # smooths over about 15 m: road heights are coarse
+    z = np.convolve(np.pad(pts[:, 3], k // 2, "edge"), np.ones(k) / k, "valid")
+    w = 4
+    bend = np.zeros(len(z))
+    bend[w:-w] = -(z[2 * w:] - 2 * z[w:-w] + z[:-2 * w]) / (w * LINE_STEP) ** 2
+    cap = np.sqrt(cresting / np.maximum(bend, 1e-5))
+    spread = np.min([np.roll(cap, s) for s in range(-3, 4)], axis=0)
+    pts = pts.copy()
+    pts[:, 2] = np.minimum(pts[:, 2], np.maximum(spread, 8.0))
+    return pts
 
 
 def _go_around(pts: np.ndarray, blocks) -> np.ndarray:
@@ -110,14 +123,16 @@ def drive_line(g: RoadGraph, nodes: list[int], cfg: DriveSettings = DriveSetting
         shift[1:] += right
         shift[1:-1] /= 2
         pts = pts + shift
-    pts = np.column_stack([pts, cap])
+    pts = np.column_stack([pts, cap, g.pos[nodes, 2]])
     if start is not None and np.hypot(*(pts[0, :2] - start)) > LINE_STEP:
-        pts = np.vstack([[start[0], start[1], cap[0]], pts])
+        pts = np.vstack([[start[0], start[1], cap[0], pts[0, 3]], pts])
     for _ in range(2):   # Chaikin corner cutting
         q, r = 0.75 * pts[:-1] + 0.25 * pts[1:], 0.25 * pts[:-1] + 0.75 * pts[1:]
-        pts = np.vstack([pts[:1], np.stack([q, r], axis=1).reshape(-1, 3), pts[-1:]])
+        pts = np.vstack([pts[:1], np.stack([q, r], axis=1).reshape(-1, 4), pts[-1:]])
     pts = _racing_line(_resample(pts), cfg.line_width)
-    return _ease_corners(_go_around(pts, blocks), 1.3 * min_radius)
+    if len(pts) > 20:
+        pts = _hilltops(pts, cfg.cresting)
+    return _ease_corners(_go_around(pts, blocks), 1.3 * min_radius)[:, :3]
 
 
 def start_node(g: RoadGraph, x: float, y: float, facing: float | None, closed=()) -> int:
@@ -140,10 +155,11 @@ def start_node(g: RoadGraph, x: float, y: float, facing: float | None, closed=()
     return int(g.src[edge] if edge in closed else g.dst[edge])
 
 
-def edge_seconds(g: RoadGraph) -> np.ndarray:
-    speed = np.full(len(g.src), SPEED_ROAD, np.float32)
-    speed[g.highway[g.src] & g.highway[g.dst]] = SPEED_HIGHWAY
-    speed[g.minor[g.src] | g.minor[g.dst]] = SPEED_MINOR
+def edge_seconds(g: RoadGraph, speeds: tuple[float, float, float] = RANKINGS[0]) -> np.ndarray:
+    """Time for each road piece at the given (motorway, road, minor road) speeds."""
+    speed = np.full(len(g.src), speeds[1], np.float32)
+    speed[g.highway[g.src] & g.highway[g.dst]] = speeds[0]
+    speed[g.minor[g.src] | g.minor[g.dst]] = speeds[2]
     return g.length / speed
 
 
@@ -166,12 +182,12 @@ def _tables(g: RoadGraph) -> dict:
         g.__dict__["_route_tables"] = {
             "indptr": g.indptr.tolist(), "src": g.src.tolist(), "dst": g.dst.tolist(),
             "length": g.length.tolist(), "bearing": np.arctan2(-d[:, 0], d[:, 1]).tolist(),
-            "x": g.pos[:, 0].tolist(), "y": g.pos[:, 1].tolist(), "seconds": edge_seconds(g).tolist()}
+            "x": g.pos[:, 0].tolist(), "y": g.pos[:, 1].tolist(), "seconds": {}}
     return g.__dict__["_route_tables"]
 
 
 def find_route(g: RoadGraph, start: int, goal: int, facing: float | None = None,
-               extra: dict[int, float] | None = None) -> Route | None:
+               extra: dict[int, float] | None = None, speeds: tuple[float, float, float] = RANKINGS[0]) -> Route | None:
     """Fastest route from node `start` to node `goal`, or None if unreachable.
 
     Searches over road pieces rather than nodes, because the cost of a corner
@@ -183,7 +199,10 @@ def find_route(g: RoadGraph, start: int, goal: int, facing: float | None = None,
         return Route([start], g.pos[[start]].copy(), 0.0, 0.0)
     t = _tables(g)
     indptr, src, dst, length, bearing = t["indptr"], t["src"], t["dst"], t["length"], t["bearing"]
-    xs, ys, seconds = t["x"], t["y"], t["seconds"]
+    xs, ys = t["x"], t["y"]
+    if speeds not in t["seconds"]:
+        t["seconds"][speeds] = edge_seconds(g, speeds).tolist()
+    seconds = t["seconds"][speeds]
     if extra:
         seconds = seconds.copy()
         for e, more in extra.items():
@@ -191,7 +210,7 @@ def find_route(g: RoadGraph, start: int, goal: int, facing: float | None = None,
     gx, gy = xs[goal], ys[goal]
 
     def left(n: int) -> float:
-        return math.hypot(xs[n] - gx, ys[n] - gy) / SPEED_HIGHWAY
+        return math.hypot(xs[n] - gx, ys[n] - gy) / max(speeds)
 
     best: dict[int, float] = {}
     came: dict[int, int] = {}

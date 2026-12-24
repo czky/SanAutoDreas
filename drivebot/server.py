@@ -22,7 +22,8 @@ from . import BUILD_DIR
 from .config import CarProfile, DriveSettings
 from .paths import RoadGraph, load_graph
 from .driver import Plan
-from .route import drive_line, find_route, start_node
+from .planner import plan_drive
+from .route import start_node
 
 WEB_DIR = Path(__file__).parent / "web"
 STATIC = {
@@ -75,14 +76,14 @@ class AppState:
         if origin is None or self.goal is None:
             return
         g, facing = self.graph, origin.get("heading")
-        r = find_route(g, start_node(g, origin["x"], origin["y"], facing, self._slow),
-                       g.nearest(self.goal["x"], self.goal["y"]), facing, self._slow)
-        if r is None:
+        found = plan_drive(g, start_node(g, origin["x"], origin["y"], facing, self._slow),
+                           g.nearest(self.goal["x"], self.goal["y"]), self._drive, self._car, facing=facing,
+                           at=(origin["x"], origin["y"]), speed=self.speed, extra=self._slow, blocks=self._blocks)
+        if found is None:
             return
-        line = drive_line(g, r.nodes, self._drive, (origin["x"], origin["y"]), self._car.min_radius, self._blocks)
-        self.plan = Plan(line, self._drive, self._car, self.speed)
+        self.plan = found[1]
         self.line = self.plan.line
-        self.route = {"length": round(len(line) * self.plan.step, 1), "seconds": round(self.plan.seconds, 1)}
+        self.route = {"length": round(len(self.line) * self.plan.step, 1), "seconds": round(self.plan.seconds, 1)}
 
     def set_driving(self, on: bool) -> None:
         """Starting plans from where the car is now, facing the way it faces."""

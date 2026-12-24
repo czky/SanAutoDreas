@@ -20,7 +20,7 @@ import numpy as np
 from .config import CarProfile, DriveSettings, KeySettings
 
 CURVE_WINDOW = 6.0       # metres either side over which a bend's curvature is measured
-STEER_RESERVE = 0.75     # share of the car's turning ability a planned bend may use
+GRIP_RESERVE = 0.85      # share of the car's measured grip the plan uses
 PEDAL_RESERVE = 0.85     # share of the car's measured braking and acceleration the plan uses
 SEARCH_AHEAD = 80.0      # metres of line searched for the nearest point
 CORNER_RADIUS = 70.0     # bends wider than this are not listed as corners
@@ -44,8 +44,9 @@ class Corner:
 
 
 def lock_curvature(car: CarProfile, speed: float) -> float:
-    """Curvature (1/m) the car reaches with the steering key held."""
-    return min(1.0 / car.min_radius, car.turn_rate / max(speed, 1.0))
+    """Curvature (1/m) the car reaches with full steering. It falls off quickly with speed."""
+    v = max(speed, 1.0)
+    return min(1.0 / car.min_radius, car.turn_rate / v, car.fast_turn / (v * v))
 
 
 class Plan:
@@ -66,7 +67,9 @@ class Plan:
         self.curvature = np.append((heading[ahead] - heading[behind]) / (2 * w * self.step), 0.0)
 
         bend = np.maximum(np.abs(self.curvature), 1e-5)
-        limit = np.minimum(line[:, 2], np.minimum(np.sqrt(cfg.cornering / bend), STEER_RESERVE * car.turn_rate / bend))
+        self.cornering = min(cfg.cornering, GRIP_RESERVE * car.grip, cfg.steering * car.fast_turn)
+        limit = np.minimum(np.minimum(line[:, 2], 0.97 * car.top_speed),
+                           np.minimum(np.sqrt(self.cornering / bend), cfg.steering * car.turn_rate / bend))
         limit = np.maximum(limit, cfg.corner_speed)
         limit[-1] = 0.0
         self.braking = min(cfg.braking, PEDAL_RESERVE * car.brake)
@@ -75,7 +78,7 @@ class Plan:
             v[i] = min(v[i], math.sqrt(v[i + 1] ** 2 + ds * self.braking * self._spare(v[i + 1], b[i])))
         v[0] = min(v[0], max(speed, 3.0))
         for i in range(1, n):
-            push = PEDAL_RESERVE * car.accel * max(0.1, 1 - v[i - 1] / 55) * self._spare(v[i - 1], b[i])
+            push = PEDAL_RESERVE * car.accel * max(0.03, 1 - v[i - 1] / car.top_speed) * self._spare(v[i - 1], b[i])
             v[i] = min(v[i], math.sqrt(v[i - 1] ** 2 + ds * push))
         self.speed = np.array(v)
         self.accel = np.append(np.diff(self.speed ** 2) / ds, -self.braking)
@@ -84,7 +87,7 @@ class Plan:
 
     def _spare(self, speed: float, bend: float) -> float:
         """Share of the grip left for the pedals while cornering (the friction circle)."""
-        used = min(1.0, speed * speed * bend / self.cfg.cornering)
+        used = min(1.0, speed * speed * bend / self.cornering)
         return max(0.15, math.sqrt(1.0 - used * used))
 
     def _find_corners(self) -> list[Corner]:
@@ -148,14 +151,29 @@ class RouteFollower:
 
         # Steer from where the car will be when the keys take effect.
         t = car.steer_delay
-        mid = facing + turn_rate * t / 2
+        # In a fast bend the nose points further in than the car travels. What counts is where it goes.
+        bend = float(self.plan.curvature[min(n - 1, self.index + int(speed * t / self.step))])
+        course = facing - car.slip * bend * speed * speed
+        mid, later = course + turn_rate * t / 2, course + turn_rate * t
         px, py = x - math.sin(mid) * speed * t, y + math.cos(mid) * speed * t
-        reach = cfg.lookahead_min + cfg.lookahead_time * speed
-        tx, ty = self.line[min(n - 1, self.index + int((reach + speed * t) / self.step))]
-        dist = max(math.hypot(tx - px, ty - py), 1.0)
-        error = math.remainder(math.atan2(-(tx - px), ty - py) - facing - turn_rate * t, math.tau)
-        # Pure pursuit: the arc that reaches a point further along the line.
-        wanted = 2.0 * math.sin(error) / dist if abs(error) < math.pi / 2 else math.copysign(1.0, error)
+        pace = max(speed, 4.0)
+        j = min(n - 1, self.index + int(round(speed * t / self.step)))
+        along = float(self.plan.heading[j])
+        side = -(px - self.line[j, 0]) * math.cos(along) - (py - self.line[j, 1]) * math.sin(along)   # left positive
+        angle = math.remainder(later - along, math.tau)
+        if abs(side) < 4.0 and abs(angle) < 0.7:
+            # Follow the line's own bend where the turn will have built up, and
+            # remove the offset and angle to it like a damped spring.
+            k = min(n - 1, self.index + int(round(speed * (t + car.steer_lag) / self.step)))
+            w = cfg.tracking
+            wanted = float(self.plan.curvature[k]) - w * w * side / pace ** 2 - 1.8 * w * angle / pace
+        else:
+            # Far off: the arc that reaches a point further along the line.
+            reach = cfg.lookahead_min + cfg.lookahead_time * speed
+            tx, ty = self.line[min(n - 1, self.index + int((reach + speed * t) / self.step))]
+            dist = max(math.hypot(tx - px, ty - py), 1.0)
+            error = math.remainder(math.atan2(-(tx - px), ty - py) - later, math.tau)
+            wanted = 2.0 * math.sin(error) / dist if abs(error) < math.pi / 2 else math.copysign(1.0, error)
         # The turn builds up slowly, so push harder while the car is not yet
         # turning as asked, and ease off early when it turns too much.
         lead = car.steer_lag / (car.steer_lag + 0.35)
@@ -164,7 +182,7 @@ class RouteFollower:
         # Pedals: the planned acceleration, corrected for being faster or slower than planned.
         i = min(n - 1, self.index + int(round(speed * 0.15 / self.step)))
         if self.off > 3.0:                          # well off the line: come back gently
-            limit = min(limit, max(5.0, 16.0 - 2.0 * self.off))
+            limit = min(limit, max(5.0, float(self.plan.speed[i]) * (1.0 - 0.12 * (self.off - 3.0))))
         planned = float(self.plan.speed[i])
         self.target = min(planned, limit)
         want = (float(self.plan.accel[i]) if planned <= limit else 0.0) + 2.0 * (self.target - speed)

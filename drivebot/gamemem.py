@@ -53,6 +53,7 @@ class Truth:
     camera_heading: float  # same convention as heading
     radar_range: float
     interior: int
+    velocity: tuple[float, float, float] = (0.0, 0.0, 0.0)     # m/s
 
 
 def _heading(fx: float, fy: float) -> float:
@@ -95,12 +96,12 @@ class Game:
         matrix = self.read(entity + OFF_MATRIX, "<I")
         fx, fy = self.read(matrix + OFF_MATRIX_FORWARD, "<2f")
         x, y, z = self.read(matrix + OFF_MATRIX_POS, "<3f")
-        vx, vy = self.read(entity + OFF_MOVE_SPEED, "<2f")
+        vx, vy, vz = self.read(entity + OFF_MOVE_SPEED, "<3f")
         cam = self.read(THE_CAMERA + OFF_MATRIX, "<I")
         cfx, cfy = self.read(cam + OFF_MATRIX_FORWARD, "<2f")
         return Truth(x, y, z, _heading(fx, fy), math.hypot(vx, vy) * 50.0, in_vehicle,
                      _heading(cfx, cfy), self.read(RADAR_RANGE, "<f"),
-                     self.read(CURRENT_AREA, "<i"))
+                     self.read(CURRENT_AREA, "<i"), (vx * 50.0, vy * 50.0, vz * 50.0))
 
     def teleport(self, x: float, y: float, z: float) -> None:
         """Move the player (or their vehicle) to an outdoor position.

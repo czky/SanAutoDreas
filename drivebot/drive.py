@@ -17,11 +17,13 @@ import cv2
 from . import GAME_DIR, SETTINGS, capture, keys, menu
 from .config import Settings
 from .guard import require_single_player
+from .minimap import radar_crop
 from .paths import load_graph
 from .pilot import Pilot
 from .server import AppState, serve
 from .tracker import Tracker, load_localizer
 
+COVERED = "Another window covers the game's radar"
 LOG_HEADER = "t,x,y,facing_deg,speed,turn_rate,target,steer,throttle,keys,seen,off,status,route\n"
 
 
@@ -72,7 +74,7 @@ def run(settings: Settings = SETTINGS, port: int | None = None, hz: float = 20.0
         log.write(LOG_HEADER)
 
     held, pilot = KeyState(), Pilot(state, settings)
-    cap, hwnd, last_unpause = None, 0, 0.0
+    cap, hwnd, last_unpause, lost, covered = None, 0, 0.0, 0, False
     try:
         while True:
             now = time.monotonic()
@@ -91,7 +93,14 @@ def run(settings: Settings = SETTINGS, port: int | None = None, hz: float = 20.0
                 fix = tracker.update(frame, now)
             except (TimeoutError, cv2.error):      # window minimised or off-screen
                 pass
+            if fix is None and capture.is_covered(hwnd):
+                state.note, covered = COVERED, True
+            elif covered:
+                state.note, covered = "", False
             front = capture.is_foreground(hwnd)
+            if log and fix is None and frame is not None and front and state.driving and lost < 40:
+                cv2.imwrite(log_path + f".lost{lost:02d}.png", radar_crop(frame)[0])
+                lost += 1
             if fix is None and frame is not None and menu.is_menu(frame):
                 # Paused. Back in front after an alt-tab, leave the pause menu and carry on.
                 held.release()

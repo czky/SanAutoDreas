@@ -15,6 +15,10 @@ import numpy as np
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # per-monitor v2; no-op if already set
 _user32.MonitorFromWindow.restype = wintypes.HANDLE
+_user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+_user32.WindowFromPoint.restype = wintypes.HWND
+_user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+_user32.GetAncestor.restype = wintypes.HWND
 _user32.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
 
 GAME_WINDOW_CLASS = "Grand theft auto San Andreas"
@@ -69,6 +73,20 @@ def focus(hwnd: int) -> bool:
 
 def is_foreground(hwnd: int) -> bool:
     return _user32.GetForegroundWindow() == hwnd
+
+
+def is_covered(hwnd: int) -> bool:
+    """True if another window lies over the radar, in the lower left of the game's picture.
+
+    Capture copies the screen, so it would show that window instead.
+    """
+    l, t, r, b = window_rect(hwnd)
+    for fx, fy in ((0.08, 0.85), (0.136, 0.78), (0.136, 0.92), (0.19, 0.85)):
+        point = wintypes.POINT(int(l + fx * (r - l)), int(t + fy * (b - t)))
+        top = _user32.WindowFromPoint(point)
+        if top and _user32.GetAncestor(top, 2) != hwnd:      # GA_ROOT
+            return True
+    return False
 
 
 class WindowCapture:

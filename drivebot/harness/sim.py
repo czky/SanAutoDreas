@@ -30,20 +30,19 @@ from ..minimap import (ARROW_BIAS, ARROW_SIZE, NORTH_SIZE, RADAR_HEIGHT, RADAR_W
 from ..paths import load_graph
 from ..pilot import Pilot
 from ..radar import world_to_px
-from ..route import find_route
+from ..planner import plan_drive
 from ..server import AppState
 from ..tracker import Tracker, load_localizer
 from .scoring import ROUTES_FILE, score
 
 DT = 0.05
+SLIP = 0.0           # radians between nose and travel per m/s^2 sideways
 LIMIT = 4.5          # metres off the line that count as leaving the road
 FRAME = (1024, 768)
 
 
 class SimCar:
     """Turns at up to `turn_rate`, which builds up with a lag after a delay, limited by grip."""
-    GRIP = 9.0       # m/s^2 for turning and pedals together, as seen in recorded drives
-
     def __init__(self, x: float, y: float, heading: float, car: CarProfile = CarProfile()):
         self.x, self.y, self.heading, self.camera = x, y, heading, heading
         self.speed, self.wheel, self.car, self.crashes = 0.0, 0.0, car, 0
@@ -52,17 +51,21 @@ class SimCar:
     def step(self, keys: set[str], names, free=lambda x, y: True) -> None:
         self._queue.append((names.left in keys) - (names.right in keys))
         self.wheel += (self._queue.pop(0) - self.wheel) * min(1.0, DT / self.car.steer_lag)
-        rate = self.wheel * max(-self.car.turn_rate, min(self.speed / self.car.min_radius, self.car.turn_rate))
-        rate = math.copysign(min(abs(rate), self.GRIP / max(abs(self.speed), 1)), rate)
-        left = math.sqrt(max(0.1, 1 - (rate * self.speed / self.GRIP) ** 2))     # grip left for the pedals
-        if names.brake in keys:
+        rate = self.wheel * max(-self.car.turn_rate, min(self.speed / self.car.min_radius, self.car.turn_rate,
+                                                         self.car.fast_turn / max(abs(self.speed), 1)))
+        rate = math.copysign(min(abs(rate), self.car.grip / max(abs(self.speed), 1)), rate)
+        left = math.sqrt(max(0.1, 1 - (rate * self.speed / self.car.grip) ** 2))     # grip left for the pedals
+        if names.handbrake in keys:
+            self.speed -= math.copysign(min(abs(self.speed), 5.0 * DT), self.speed)
+        elif names.brake in keys:
             self.speed = max(0.0, self.speed - self.car.brake * left * DT) if self.speed > 0.2 else max(-8.0, self.speed - 4 * DT)
         elif names.accelerate in keys:
-            self.speed += (self.car.accel * max(0.0, 1 - self.speed / 55) * left if self.speed >= 0 else 8.0) * DT
+            self.speed += (self.car.accel * max(0.0, 1 - self.speed / self.car.top_speed) * left if self.speed >= 0 else 8.0) * DT
         self.speed -= math.copysign(min(abs(self.speed), 0.3 * DT), self.speed)
         self.heading += rate * DT
-        x = self.x - math.sin(self.heading) * self.speed * DT
-        y = self.y + math.cos(self.heading) * self.speed * DT
+        way = self.heading - SLIP * rate * self.speed        # in a fast bend the nose points further in than the car goes
+        x = self.x - math.sin(way) * self.speed * DT
+        y = self.y + math.cos(way) * self.speed * DT
         end = 2.2 * math.copysign(1, self.speed)          # the bumper that leads
         if free(x, y) and free(x - math.sin(self.heading) * end, y + math.cos(self.heading) * end):
             self.x, self.y = x, y
@@ -128,14 +131,27 @@ class RadarEye:
 
 
 class NoisyEye:
-    """Stands in for the radar: the true position with the localizer's measured error."""
+    """Stands in for the radar: the true position one tick ago, with errors like those seen in the game.
+
+    Mostly a few decimetres, but now and then a reading sits metres to one
+    side for some ticks, where the map has little detail.
+    """
 
     def __init__(self, seed: int = 0):
         self._rng = np.random.default_rng(seed)
+        self._jump, self._ticks, self._last = (0.0, 0.0), 0, None
 
     def look(self, car: SimCar, now: float) -> Fix:
-        dx, dy, da = self._rng.normal(0.0, (0.3, 0.3, 0.01))
-        return Fix(car.x + dx, car.y + dy, car.camera, car.radar_range, 0.95, car.heading + da)
+        if self._ticks:
+            self._ticks -= 1
+        else:
+            self._jump = (0.0, 0.0)
+            if self._rng.random() < 0.01:
+                self._jump, self._ticks = tuple(self._rng.normal(0.0, 2.5, 2)), int(self._rng.integers(1, 7))
+        dx, dy, da = self._rng.normal(0.0, (0.35, 0.35, 0.012))
+        fix = Fix(car.x + dx + self._jump[0], car.y + dy + self._jump[1], car.camera, car.radar_range, 0.95, car.heading + da)
+        late, self._last = self._last or fix, fix
+        return late
 
 
 class World:
@@ -180,9 +196,10 @@ class SimRun:
 
 def start_pose(graph, settings: Settings, start, goal) -> tuple[float, float, float] | None:
     """A car in its lane at the start of the route from `start` to `goal`, facing along it."""
-    route = find_route(graph, graph.nearest(*start), graph.nearest(*goal))
-    if route is None or len(route.nodes) < 3:
+    found = plan_drive(graph, graph.nearest(*start), graph.nearest(*goal), settings.drive, settings.car)
+    if found is None or len(found[0].nodes) < 3:
         return None
+    route = found[0]
     d = (route.points[1] - route.points[0])[:2]
     d /= np.linalg.norm(d)
     x, y = route.points[0, :2] + settings.drive.lane_offset * np.array([d[1], -d[0]])
@@ -265,10 +282,10 @@ def random_routes(graph, count: int, seed: int) -> dict[str, dict]:
 
 def vary(car: CarProfile, spread: float, rng) -> CarProfile:
     """A car that differs from its profile by up to `spread`, as a real one would."""
-    f = rng.uniform(1 - spread, 1 + spread, 6)
+    f = rng.uniform(1 - spread, 1 + spread, 8)
     return replace(car, turn_rate=car.turn_rate * f[0], min_radius=car.min_radius * f[1],
                    steer_lag=car.steer_lag * f[2], steer_delay=car.steer_delay * f[3],
-                   accel=car.accel * f[4], brake=car.brake * f[5])
+                   accel=car.accel * f[4], brake=car.brake * f[5], grip=car.grip * f[6], fast_turn=car.fast_turn * f[7])
 
 
 _worker: dict = {}
