@@ -35,7 +35,7 @@ class DriveSettings:
     cresting: float = 7.0            # how hard to take the tops of hills, m/s^2; the car takes off at about 20
     steering: float = 0.75           # share of the car's turning ability a planned bend may use
     lane_offset: float = 2.5         # right of the centre line on two-way roads; negative drives on the left
-    line_width: float = 1.3          # how far the racing line may move from the lane's centre; 0 stays centred
+    line_width: float = 1.3          # how far the racing line may move towards the middle of the road; 0 stays in lane
     tracking: float = 1.6            # how firmly it holds the line, 1/s: higher is tighter but more nervous
     lookahead_min: float = 6.0       # aim point when getting back to the line, at walking pace
     lookahead_time: float = 0.75     # plus this many seconds of travel
@@ -50,7 +50,7 @@ STYLES: dict[str, dict[str, float]] = {
     "race": dict(highway_speed=45.0, road_speed=27.0, minor_speed=13.0, cornering=8.0, braking=12.0, line_width=1.6),
     # No limits of its own: whatever the car profile says the car can do.
     "max": dict(highway_speed=90.0, road_speed=90.0, minor_speed=25.0, cornering=50.0, braking=50.0, steering=0.74,
-                line_width=1.8, tracking=1.4, cresting=11.0),
+                lane_offset=1.5, line_width=1.8, tracking=1.4, cresting=11.0),
 }
 
 
@@ -67,7 +67,6 @@ class CarProfile:
     brake: float = 8.0               # m/s^2 at full brake
     grip: float = 10.0               # m/s^2 sideways before it slides
     top_speed: float = 55.0          # m/s
-    slip: float = 0.0                # radians the nose turns in beyond the direction of travel, per m/s^2 sideways
 
 
 @dataclass(frozen=True)

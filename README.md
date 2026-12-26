@@ -15,14 +15,18 @@ no machine learning to train.
 
 Measured in the game, in a calibrated Infernus without traffic:
 
-| Route | Style | Length | Time | Average | Top speed | Damage |
-|---|---|---|---|---|---|---|
-| Downtown Los Santos | fast | 965 m | 53 s | 64 km/h | 86 km/h | none |
-| Downtown Los Santos | max | 965 m | 34 s | 98 km/h | 170 km/h | none |
-| Los Santos to Las Venturas | fast | 3,273 m | 161 s | 73 km/h | 130 km/h | none |
-| Los Santos to Las Venturas | max | 3,273 m | 103 s | 112 km/h | 211 km/h | a scrape |
-| San Fierro hills | fast | 966 m | 52 s | 66 km/h | 84 km/h | none |
-| San Fierro hills | max | 966 m | 35-45 s | 78-100 km/h | 181 km/h | crashed at the same bend twice, still arrived |
+| Route | Style | Length | Time | Average | Top speed |
+|---|---|---|---|---|---|
+| Downtown Los Santos | fast | 965 m | 53 s | 64 km/h | 86 km/h |
+| Downtown Los Santos | max | 965 m | 35 s | 96 km/h | 170 km/h |
+| San Fierro hills | fast | 966 m | 52 s | 66 km/h | 84 km/h |
+| San Fierro hills | max | 966 m | 30 s | 113 km/h | 179 km/h |
+| Las Venturas Strip | max | 1,843 m | 54 s | 119 km/h | 178 km/h |
+| Los Santos to Las Venturas | fast | 3,273 m | 161 s | 73 km/h | 130 km/h |
+| Los Santos to Las Venturas | max | 3,273 m | 106 s | 109 km/h | 209 km/h |
+
+None of these runs damaged the car. In the simulator, about one random route in ten still goes more than 4.5 m
+wide in `max`, so expect contact on roads that have not been tried.
 
 ## Limits
 

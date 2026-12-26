@@ -93,6 +93,17 @@ class DriverTest(unittest.TestCase):
         gap = [np.hypot(centred[:, 0] - x, centred[:, 1] - y).min() for x, y in racing[:, :2]]
         self.assertLess(max(gap), 1.9)
 
+    def test_racing_line_keeps_off_the_edge_of_the_road(self):
+        """A post at the kerb once stopped the car: outside the lane there is no room."""
+        for offset in (2.5, -2.5):
+            cfg = DriveSettings(line_width=1.8, lane_offset=offset)
+            line = drive_line(self.town, self.stairs, cfg)
+            for x, y in line[10:-10, :2]:
+                # distance from the nearest street's centre line, away from the junctions
+                dx, dy = abs(x - 100 * round(x / 100)), abs(y - 100 * round(y / 100))
+                if max(dx, dy) > 35:
+                    self.assertLess(min(dx, dy), 2.5 + 0.5)
+
     def test_lane_offset_picks_the_side_of_the_road(self):
         for offset in (2.5, -2.5):
             line = drive_line(self.town, [0, 1, 2, 3], DriveSettings(lane_offset=offset))   # due east

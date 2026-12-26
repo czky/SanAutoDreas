@@ -25,6 +25,7 @@ class Route:
 
 
 LINE_STEP = 2.0       # spacing of the driving line's points, metres
+EDGE_ROOM = 0.3       # metres the racing line may move from the lane towards the edge of the road
 
 
 def _resample(pts: np.ndarray, step: float = LINE_STEP) -> np.ndarray:
@@ -37,17 +38,24 @@ def _racing_line(pts: np.ndarray, width: float, rounds: int = 600) -> np.ndarray
     """Straightens the line as far as `width` either side allows: wide in, close at the apex, wide out.
 
     Works like a flexible rod held inside a tube: bending is spread as evenly
-    as the room permits, which is what makes each corner faster.
+    as the room permits, which is what makes each corner faster. The fifth
+    column says how far it may move towards the edge of the road, where posts
+    and kerbs are; the sign says which side that is (negative: right).
     """
     if width <= 0 or len(pts) < 8:
         return pts
     lane = _resample(pts, 2 * LINE_STEP)
     p = lane[:, :2].copy()
+    d = np.gradient(p, axis=0)
+    left = np.stack([-d[:, 1], d[:, 0]], axis=1) / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+    edge = lane[:, 4]
+    low = np.where(edge < 0, -np.minimum(-edge, width), -width)        # furthest right
+    high = np.where(edge > 0, np.minimum(edge, width), width)          # furthest left
     for _ in range(rounds):
         bend = p[:-2] - 2 * p[1:-1] + p[2:]
         p[2:-2] -= (bend[:-2] - 2 * bend[1:-1] + bend[2:]) / 16
-        move = p - lane[:, :2]
-        p = lane[:, :2] + move * np.minimum(1.0, width / np.maximum(np.linalg.norm(move, axis=1), 1e-9))[:, None]
+        move = ((p - lane[:, :2]) * left).sum(axis=1)
+        p = lane[:, :2] + left * np.clip(move, low, high)[:, None]
     return _resample(np.column_stack([p, lane[:, 2:]]))
 
 
@@ -111,6 +119,7 @@ def drive_line(g: RoadGraph, nodes: list[int], cfg: DriveSettings = DriveSetting
     pts = g.pos[nodes, :2].astype(np.float64)
     cap = np.where(g.minor[nodes], cfg.minor_speed,
                    np.where(g.highway[nodes], cfg.highway_speed, cfg.road_speed))
+    edge = np.zeros(len(pts))          # no nearer edge: one-way roads are driven in the middle
     if len(pts) > 1:
         two_way = np.array([any(g.dst[e] == b and g.oncoming[e] > 0 for e in g.out_edges(a))
                             for a, b in zip(nodes, nodes[1:])])
@@ -123,12 +132,14 @@ def drive_line(g: RoadGraph, nodes: list[int], cfg: DriveSettings = DriveSetting
         shift[1:] += right
         shift[1:-1] /= 2
         pts = pts + shift
-    pts = np.column_stack([pts, cap, g.pos[nodes, 2]])
+        beside = np.append(two_way, two_way[-1]) | np.insert(two_way, 0, two_way[0])
+        edge = np.where(beside, -math.copysign(EDGE_ROOM, cfg.lane_offset), 0.0)
+    pts = np.column_stack([pts, cap, g.pos[nodes, 2], edge])
     if start is not None and np.hypot(*(pts[0, :2] - start)) > LINE_STEP:
-        pts = np.vstack([[start[0], start[1], cap[0], pts[0, 3]], pts])
+        pts = np.vstack([[start[0], start[1], cap[0], pts[0, 3], pts[0, 4]], pts])
     for _ in range(2):   # Chaikin corner cutting
         q, r = 0.75 * pts[:-1] + 0.25 * pts[1:], 0.25 * pts[:-1] + 0.75 * pts[1:]
-        pts = np.vstack([pts[:1], np.stack([q, r], axis=1).reshape(-1, 4), pts[-1:]])
+        pts = np.vstack([pts[:1], np.stack([q, r], axis=1).reshape(-1, 5), pts[-1:]])
     pts = _racing_line(_resample(pts), cfg.line_width)
     if len(pts) > 20:
         pts = _hilltops(pts, cfg.cresting)

@@ -100,14 +100,9 @@ class Pilot:
                 # the last turn rate fades into the one the road asks for
                 road = float(self.follower.plan.curvature[self.follower.index]) * self.speed
                 self.turn_rate += (road - self.turn_rate) * min(1.0, dt / 0.25)
-            way = facing - self._slip()
-            self.pose = (x - math.sin(way) * self.speed * dt, y + math.cos(way) * self.speed * dt,
+            self.pose = (x - math.sin(facing) * self.speed * dt, y + math.cos(facing) * self.speed * dt,
                          facing + self.turn_rate * dt)
         return self._drive(now)
-
-    def _slip(self) -> float:
-        """How far the nose points into the bend beyond the direction of travel."""
-        return max(-0.15, min(0.15, self._car.slip * self.turn_rate * self.speed))
 
     def _fuse(self, now: float, dt: float, x: float, y: float, facing: float) -> tuple[float, float]:
         """Blends a position reading with where the car should be by its own motion.
@@ -119,7 +114,7 @@ class Pilot:
             self._odd_since = None
             return x, y
         px, py, before = self.pose
-        mid = before + math.remainder(facing - before, math.tau) / 2 - self._slip()
+        mid = before + math.remainder(facing - before, math.tau) / 2
         px, py = px - math.sin(mid) * self.speed * dt, py + math.cos(mid) * self.speed * dt
         gap = math.hypot(x - px, y - py)
         if gap > ODD + 0.03 * abs(self.speed):

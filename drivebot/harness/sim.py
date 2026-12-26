@@ -36,7 +36,6 @@ from ..tracker import Tracker, load_localizer
 from .scoring import ROUTES_FILE, score
 
 DT = 0.05
-SLIP = 0.0           # radians between nose and travel per m/s^2 sideways
 LIMIT = 4.5          # metres off the line that count as leaving the road
 FRAME = (1024, 768)
 
@@ -63,9 +62,8 @@ class SimCar:
             self.speed += (self.car.accel * max(0.0, 1 - self.speed / self.car.top_speed) * left if self.speed >= 0 else 8.0) * DT
         self.speed -= math.copysign(min(abs(self.speed), 0.3 * DT), self.speed)
         self.heading += rate * DT
-        way = self.heading - SLIP * rate * self.speed        # in a fast bend the nose points further in than the car goes
-        x = self.x - math.sin(way) * self.speed * DT
-        y = self.y + math.cos(way) * self.speed * DT
+        x = self.x - math.sin(self.heading) * self.speed * DT
+        y = self.y + math.cos(self.heading) * self.speed * DT
         end = 2.2 * math.copysign(1, self.speed)          # the bumper that leads
         if free(x, y) and free(x - math.sin(self.heading) * end, y + math.cos(self.heading) * end):
             self.x, self.y = x, y

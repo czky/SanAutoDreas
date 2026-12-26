@@ -151,10 +151,7 @@ class RouteFollower:
 
         # Steer from where the car will be when the keys take effect.
         t = car.steer_delay
-        # In a fast bend the nose points further in than the car travels. What counts is where it goes.
-        bend = float(self.plan.curvature[min(n - 1, self.index + int(speed * t / self.step))])
-        course = facing - car.slip * bend * speed * speed
-        mid, later = course + turn_rate * t / 2, course + turn_rate * t
+        mid, later = facing + turn_rate * t / 2, facing + turn_rate * t
         px, py = x - math.sin(mid) * speed * t, y + math.cos(mid) * speed * t
         pace = max(speed, 4.0)
         j = min(n - 1, self.index + int(round(speed * t / self.step)))
