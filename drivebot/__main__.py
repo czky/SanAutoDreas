@@ -35,6 +35,7 @@ def main() -> None:
     p = sub.add_parser("benchmark", help="drive the routes in the real game and score them")
     p.add_argument("routes", nargs="*", help="route names (default: all)")
     p.add_argument("--label", default="run", help="name for these results in build/benchmark.json")
+    p.add_argument("--record", action="store_true", help="film each run, with a live map, to build/video")
     args = ap.parse_args()
 
     from .guard import NotSinglePlayer
@@ -74,7 +75,7 @@ def main() -> None:
             tune(SETTINGS, args.seconds)
         elif args.command == "benchmark":
             from .harness.benchmark import main as benchmark
-            benchmark(args.routes, args.label)
+            benchmark(args.routes, args.label, args.record)
     except NotSinglePlayer as e:
         raise SystemExit(f"refusing to run: {e}")
     except KeyboardInterrupt:

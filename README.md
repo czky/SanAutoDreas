@@ -1,132 +1,280 @@
-# drivebot
+# SanAutoDreas
 
-Drives a car through single-player **GTA San Andreas** using only what is on the screen.
-Pick a destination on a web map; it finds itself from the in-game radar, plans a route on the
-game's road network and drives there with ordinary key presses. No mods, no injected code, and
-no machine learning to train.
+**A self-driving car for single-player GTA San Andreas that sees only what you see.**
 
-- **Sees** the radar: matches it against the full map to get position and heading.
-- **Plans** on the game's own road graph: lanes, one-way streets, a time cost for sharp turns.
-- **Drives** like a racing driver: a racing line inside its lane, brake points worked out backwards from
-  every apex, less braking while turning in, throttle as the bend opens. All of it is drawn on the map.
-- **Copes:** bridges short radar losses and stops on long ones; when stuck it backs up, goes around what is
-  in the way, or takes another road.
-- **Tests itself** without the game, in the browser or over hundreds of random routes in seconds.
+[![tests](https://github.com/czky/SanAutoDreas/actions/workflows/tests.yml/badge.svg)](https://github.com/czky/SanAutoDreas/actions/workflows/tests.yml)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab)
+![Windows](https://img.shields.io/badge/platform-Windows-0078d4)
+[![MIT](https://img.shields.io/badge/licence-MIT-35d07f)](LICENSE)
 
-Measured in the game, in a calibrated Infernus without traffic:
+[![The car drives from Los Santos to San Fierro, with the live map beside it](docs/images/ls-to-sf-preview.webp)](docs/videos/ls-to-sf.mp4)
 
-| Route | Style | Length | Time | Average | Top speed |
+Pick a destination on a web map. The program finds itself by reading the small radar on the screen, plans a
+racing line with a brake point for every corner, and drives there by pressing keys. No mods, no injected code,
+and no neural network to train.
+
+- **13 km in 6:45.** Five routes through three cities, flat out, at up to 209 km/h. [See them all](#the-runs).
+- **Knows where it is on the road to about half a metre** at full speed, from a picture 160 pixels wide.
+- **Brakes like a racing driver:** as late as the car allows, easing off towards the apex.
+- **Testbench in the browser:** try ideas without starting the game, or drive hundreds of routes in seconds.
+
+## The runs
+
+Filmed in the game with an Infernus in the `max` style, without traffic. Each video shows the real drive beside
+the live plan: red is braking, green is accelerating, numbers are corner speeds in km/h.
+
+| Route | Distance | Time | Average | Top speed | Damage |
 |---|---|---|---|---|---|
-| Downtown Los Santos | fast | 965 m | 53 s | 64 km/h | 86 km/h |
-| Downtown Los Santos | max | 965 m | 35 s | 96 km/h | 170 km/h |
-| San Fierro hills | fast | 966 m | 52 s | 66 km/h | 84 km/h |
-| San Fierro hills | max | 966 m | 30 s | 113 km/h | 179 km/h |
-| Las Venturas Strip | max | 1,843 m | 54 s | 119 km/h | 178 km/h |
-| Los Santos to Las Venturas | fast | 3,273 m | 161 s | 73 km/h | 130 km/h |
-| Los Santos to Las Venturas | max | 3,273 m | 106 s | 109 km/h | 209 km/h |
+| [Los Santos to San Fierro](#los-santos-to-san-fierro) | 5.88 km | **2:58.1** | 119 km/h | 205 km/h | 0.8% (a scrape) |
+| [Los Santos to Las Venturas](#los-santos-to-las-venturas) | 3.23 km | **1:45.6** | 110 km/h | 209 km/h | none |
+| [Las Venturas Strip](#las-venturas-strip) | 1.82 km | **0:55.0** | 119 km/h | 178 km/h | none |
+| [Downtown Los Santos](#downtown-los-santos) | 0.94 km | **0:35.2** | 96 km/h | 170 km/h | none |
+| [San Fierro hills](#san-fierro-hills) | 0.94 km | **0:31.5** | 108 km/h | 178 km/h | none |
 
-None of these runs damaged the car. In the simulator, about one random route in ten still goes more than 4.5 m
-wide in `max`, so expect contact on roads that have not been tried.
+### Los Santos to San Fierro
 
-## Limits
+The long one: beach front, coast road, forest and a tunnel, from one city to the next.
 
-- **It is blind to everything but the radar.** It does not see cars, people or walls, and notices them
-  only by running into them. Traffic is off by default.
-- Backing up and going around obstacles is tested in the simulator. In the game it has not been needed yet.
-- **Single-player only.** It checks the running game and refuses to start if a multiplayer client or an
-  anti-cheat is loaded. Most servers ban automation, and support for them is out of scope.
-- Windows, the original 1.0 US `gta_sa.exe`, and two displays (the game only offers its
-  windowed mode when a second display is attached).
+<table>
+<tr>
+<td width="50%"><a href="docs/videos/ls-to-sf.mp4"><img src="docs/images/ls-to-sf-preview.webp" alt="Los Santos to San Fierro: the drive in the game beside the live map" width="100%"></a></td>
+<td width="50%"><a href="docs/images/ls-to-sf-map.jpg"><img src="docs/images/ls-to-sf-map.jpg" alt="Los Santos to San Fierro in the web app: route, brake points and speed" width="100%"></a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/ls-to-sf.mp4">Watch the full run (2:58)</a></td>
+<td align="center">The plan in the web app</td>
+</tr>
+</table>
 
-## Setup
+| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
+|---|---|---|---|---|---|---|---|
+| **2:58.1** | 2:38.5 | 5.88 km | 119 km/h | 205 km/h | 13 | 4.2 m | 0.8% (a scrape) |
 
-You need your own copy of the game. Nothing from it is in this repository.
+### Los Santos to Las Venturas
+
+Motorway north across the bridge, then nine quick corners through the city.
+
+<table>
+<tr>
+<td width="50%"><a href="docs/videos/ls-lv-motorway.mp4"><img src="docs/images/ls-lv-motorway-preview.webp" alt="Los Santos to Las Venturas: the drive in the game beside the live map" width="100%"></a></td>
+<td width="50%"><a href="docs/images/ls-lv-motorway-map.jpg"><img src="docs/images/ls-lv-motorway-map.jpg" alt="Los Santos to Las Venturas in the web app: route, brake points and speed" width="100%"></a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/ls-lv-motorway.mp4">Watch the full run (1:45)</a></td>
+<td align="center">The plan in the web app</td>
+</tr>
+</table>
+
+| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
+|---|---|---|---|---|---|---|---|
+| **1:45.6** | 1:35.1 | 3.23 km | 110 km/h | 209 km/h | 9 | 3.1 m | none |
+
+### Las Venturas Strip
+
+The length of the Strip, flat out between the casinos, with a tight finish.
+
+<table>
+<tr>
+<td width="50%"><a href="docs/videos/lv-strip.mp4"><img src="docs/images/lv-strip-preview.webp" alt="Las Venturas Strip: the drive in the game beside the live map" width="100%"></a></td>
+<td width="50%"><a href="docs/images/lv-strip-map.jpg"><img src="docs/images/lv-strip-map.jpg" alt="Las Venturas Strip in the web app: route, brake points and speed" width="100%"></a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/lv-strip.mp4">Watch the full run (0:55)</a></td>
+<td align="center">The plan in the web app</td>
+</tr>
+</table>
+
+| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
+|---|---|---|---|---|---|---|---|
+| **0:55.0** | 0:48.8 | 1.82 km | 119 km/h | 178 km/h | 2 | 2.8 m | none |
+
+### Downtown Los Santos
+
+City blocks with right-angle corners, and a fast kink in between taken at about 130 km/h.
+
+<table>
+<tr>
+<td width="50%"><a href="docs/videos/ls-downtown.mp4"><img src="docs/images/ls-downtown-preview.webp" alt="Downtown Los Santos: the drive in the game beside the live map" width="100%"></a></td>
+<td width="50%"><a href="docs/images/ls-downtown-map.jpg"><img src="docs/images/ls-downtown-map.jpg" alt="Downtown Los Santos in the web app: route, brake points and speed" width="100%"></a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/ls-downtown.mp4">Watch the full run (0:35)</a></td>
+<td align="center">The plan in the web app</td>
+</tr>
+</table>
+
+| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
+|---|---|---|---|---|---|---|---|
+| **0:35.2** | 0:31.3 | 0.94 km | 96 km/h | 170 km/h | 3 | 2.7 m | none |
+
+### San Fierro hills
+
+Up and down steep streets, through a tunnel, and along the seafront.
+
+<table>
+<tr>
+<td width="50%"><a href="docs/videos/sf-hills.mp4"><img src="docs/images/sf-hills-preview.webp" alt="San Fierro hills: the drive in the game beside the live map" width="100%"></a></td>
+<td width="50%"><a href="docs/images/sf-hills-map.jpg"><img src="docs/images/sf-hills-map.jpg" alt="San Fierro hills in the web app: route, brake points and speed" width="100%"></a></td>
+</tr>
+<tr>
+<td align="center"><a href="docs/videos/sf-hills.mp4">Watch the full run (0:31)</a></td>
+<td align="center">The plan in the web app</td>
+</tr>
+</table>
+
+| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
+|---|---|---|---|---|---|---|---|
+| **0:31.5** | 0:27.9 | 0.94 km | 108 km/h | 178 km/h | 2 | 4.6 m | none |
+
+The long route touches something at the same place near San Fierro each time it is driven this fast. In the
+simulator about one random route in ten goes more than 4.5 m wide in `max`, so expect contact on roads that
+have not been tried. The `fast` style is calmer: Los Santos to Las Venturas takes it 2:41.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Screen] --> B[Read the radar]
+  B --> C[Position and heading]
+  D[Road graph] --> E[Routes, racing line, brake points]
+  C --> F[Pilot]
+  E --> F
+  F --> G[Key presses]
+```
+
+1. **Where am I?** The radar is cut out of the picture and turned by the little "N" on its rim. It is then
+   matched against the whole map, and blended with the car's own motion. If an icon covers the N, the rotation is
+   found from the map picture itself.
+2. **Where to?** Several routes are searched on the game's road graph. Each is worked out down to the last
+   brake point, and the fastest wins.
+3. **How fast?** Every bend has a speed the tyres allow. Going backwards from it gives the latest point to brake;
+   braking and turning share one grip budget.
+4. **Drive.** Steering follows the bend of the line and corrects offset and angle. Keys are all or nothing, so
+   half steering is sent as short pulses.
+5. **Trouble?** Short radar losses are bridged, long ones end with the handbrake. When stuck it backs up, goes
+   around what is in the way, or takes another road.
+
+The limits are measured, not guessed. `calibrate` drives a car down a runway and finds its steering, grip, brakes
+and top speed. For the Infernus that is 25 m/s² of braking and cornering, and 230 km/h.
+
+## Quick start
+
+You need Windows, Python 3.12 or newer, two displays (the game only offers its windowed mode with a second one
+attached) and your own copy of the original 1.0 US version of the game.
 
 ```powershell
+git clone https://github.com/czky/SanAutoDreas.git
+cd SanAutoDreas
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 copy config.example.toml config.toml
 ```
 
-Set `dir` under `[game]` in `config.toml` to your game folder, then build the map from your game files:
+Set `dir` under `[game]` in `config.toml` to your game folder. Then build the map from your game files, once:
 
 ```powershell
-.\.venv\Scripts\python.exe -m drivebot setup
+python -m drivebot setup
 ```
 
-## Use
+Try it without the game:
+
+```powershell
+python -m drivebot testbench
+```
+
+Or in the game:
+
+```powershell
+python -m drivebot launch
+python -m drivebot car infernus
+python -m drivebot drive
+```
+
+Open `http://127.0.0.1:8765/`, click a destination, press **Drive there** and click the game window. Keys are only
+sent while the game is in front. If you switch away, the game pauses, and the drive goes on when you come back.
+
+## Commands
+
+All start with `python -m drivebot`.
 
 | Command | What it does |
 |---|---|
-| `python -m drivebot launch` | Starts the game in a window and loads save slot 1 |
-| `python -m drivebot drive` | Web map with driving, at `http://127.0.0.1:8765/` |
-| `python -m drivebot watch` | The same map with live position only; never presses a key |
-| `python -m drivebot testbench` | Live testbench in the browser, without the game |
-| `python -m drivebot sim` | Drives many routes without the game and scores them |
-| `python -m drivebot tune` | Searches for the fastest safe settings for your car, without the game |
-| `python -m drivebot benchmark` | The same routes in the real game |
-| `python -m drivebot car infernus` | Has the game park a car of that name and gets in |
-| `python -m drivebot calibrate NAME` | Measures the current car's steering, acceleration, brakes, grip and top speed |
+| `setup` | Builds the map from your game files |
+| `launch` | Starts the game in a window and loads save slot 1 |
+| `drive` | Web map with driving |
+| `watch` | The same map with live position only; never presses a key |
+| `testbench` | Drives a simulated car live in the browser |
+| `sim` | Drives many routes with a simulated car and scores them |
+| `tune` | Searches for the fastest safe settings for your car |
+| `car NAME` | Has the game park a car, such as `infernus`, and gets in |
+| `calibrate NAME` | Measures the current car and saves it as a profile |
+| `benchmark` | Drives the routes in the game and scores them; `--record` films them |
 
-Get into a car, run `drive`, click a destination, press **Drive there** and click the game window.
-Keys are only sent while the game is in front. If you switch away, the game pauses and the drive
-continues when you come back.
+## Make it yours
 
-## Customise
+Everything is in `config.toml`. [config.example.toml](config.example.toml) lists every setting with its default,
+and misspelled ones are reported.
 
-Everything is in `config.toml`; [config.example.toml](config.example.toml) lists every setting with its
-default. Misspelled settings are reported, not ignored.
-
-- **Style:** `style = "calm"`, `"normal"`, `"fast"`, `"race"` or `"max"`. `max` has
-  no limits of its own and uses everything the car profile allows, so calibrate first. Any value under `[drive]` overrides the style.
-- **Car:** sit in a car, run `calibrate mycar`, then set `car = "mycar"`. Profiles are small files in `cars/`.
-- **Side of the road:** a negative `lane_offset` drives on the left.
-- **Keys, window, monitor, port:** `[keys]`, `[game]`, `[web]`.
+- **Style:** `calm`, `normal`, `fast`, `race` or `max`. The last one has no limits of its own and uses all the car
+  has, so calibrate first. Any value under `[drive]` overrides the style.
+- **Car:** get into one, run `calibrate mycar`, and set `car = "mycar"`. Profiles are small files in [cars/](cars).
 - **Routes:** add your own to [benchmarks/routes.toml](benchmarks/routes.toml).
+- **Everything else:** side of the road, racing line, how late to brake, keys, window, monitor, port.
 
-## Testbench
+## Testing without the game
 
-Try a change without the game first. `testbench` opens the map with a simulated car: watch the brake points,
-change style or car, speed up time, put blocks on the road or switch the radar off. `sim` runs the same
-driving code over many routes:
+The simulator runs the same planner and pilot as the game, with a car built from the measured profile. In the
+runs above it was 1 to 9 seconds faster than the real thing.
 
 ```powershell
-.\.venv\Scripts\python.exe -m drivebot sim
-.\.venv\Scripts\python.exe -m drivebot sim --random 300 --style fast
-.\.venv\Scripts\python.exe -m drivebot sim sf-hills --vision
+python -m drivebot sim --random 300 --style fast
+python -m drivebot sim --random 60 --trouble
+python -m drivebot sim sf-hills --vision
 ```
 
 - `--random N` drives N random routes anywhere on the map; `--seed` picks a different set.
 - `--spread` makes the car differ from its profile, as a real one does (15% by default).
 - `--trouble` adds walls, blocked roads and moments without radar.
-- `--vision` draws the radar every tick and reads it back with the real localizer. Slower, so use one short route.
-- A run fails if the car leaves its line by more than 4.5 m, or with `--trouble` if it does not arrive. Each failure is saved as a picture in `build/sim/`.
+- `--vision` draws the radar every tick and reads it back. Slower, so use one short route.
 
-The simulator has no slopes or kerbs, so confirm with `benchmark` in the real game. That reuses a
-running game: it starts it, loads the save or finds a car only if needed, and otherwise moves and repairs
-the car in place. Game memory is used there to set up and score a run, never to drive.
+A run fails if the car strays more than 4.5 m from its line, or with `--trouble` if it does not arrive. Each
+failure is saved as a picture in `build/sim/`. There are no slopes or kerbs, so confirm with `benchmark`.
 
-Unit tests (those that need the game's files skip themselves without them):
+Unit tests, of which those that need the game's files skip themselves without them:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -t . -s tests
+python -m unittest discover -t . -s tests
 ```
 
-## How it works
+## Limits
 
-| File | Role |
+- **It is blind to everything but the radar.** It does not see cars, people or walls, and notices them only by
+  running into them. Traffic is off by default.
+- **Backing up** and going around obstacles is tested in the simulator. In the game it has not been needed yet.
+- **Single-player only.** It checks the running game and refuses to start if a multiplayer client or an anti-cheat
+  is loaded. Most servers ban automation, and support for them is out of scope.
+- **Game memory** is read and written by the test tools, to place the car, turn traffic off and score a run. The
+  driving itself never uses it.
+
+## Code
+
+| Part | Role |
 |---|---|
 | `minimap.py`, `tracker.py` | Radar picture to position and heading |
 | `radar.py`, `paths.py` | Map, sprites and road graph from the game's files |
-| `route.py`, `planner.py` | Route search and the racing line; picks the fastest of several complete plans |
-| `driver.py` | Racing plan, steering, pedals, key pulses |
+| `route.py`, `planner.py` | Route search, racing line, choosing the fastest plan |
+| `driver.py` | Speed plan, steering, pedals, key pulses |
 | `pilot.py` | What to do each tick, and recovery from trouble |
 | `drive.py`, `server.py`, `web/` | The live loop and the web map |
 | `guard.py` | The single-player check |
-| `harness/` | Simulator, browser testbench, in-game benchmark, calibration |
-| `scripts/` | Collecting and scoring radar samples |
+| `harness/` | Simulator, testbench, benchmark, filming, calibration, tuning |
+| `scripts/` | Collecting and scoring radar samples, shrinking videos |
+
+All in the [drivebot](drivebot) package except the scripts.
 
 ## Licence
 
-[MIT](LICENSE). Not affiliated with Rockstar Games or Take-Two. The radar crops in `tests/fixtures` are
-screenshots used for testing.
+The code is under the [MIT licence](LICENSE). This is a fan project, not affiliated with Rockstar Games or Take-Two
+Interactive. The game is not included; the videos and pictures of it are shown for illustration, and the game and
+its artwork belong to their owners.

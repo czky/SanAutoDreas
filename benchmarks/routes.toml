@@ -2,21 +2,26 @@
 # Add your own: the web map shows the coordinates of every point you click.
 
 [ls-downtown]            # city grid with right-angle corners
+title = "Downtown Los Santos"
 start = [1480, -1730]
 goal = [917, -1385]
 
 [sf-hills]               # steep streets
+title = "San Fierro hills"
 start = [-2000, 300]
 goal = [-2809, 236]
 
 [lv-strip]               # wide boulevards
+title = "Las Venturas Strip"
 start = [2040, 900]
 goal = [2140, 2400]
 
 [ls-lv-motorway]         # motorway and ramps
+title = "Los Santos to Las Venturas"
 start = [1700, -700]
 goal = [1740, 700]
 
 [ls-to-sf]               # long: city, country roads, coast
+title = "Los Santos to San Fierro"
 start = [1480, -1730]
 goal = [-2000, 300]

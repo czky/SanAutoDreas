@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>drivebot</title>
+<title>SanAutoDreas</title>
 <style>
   :root { color-scheme: dark; --bg: #10151b; --panel: #18202af2; --line: #2b3745; --text: #e6edf3; --dim: #93a1b0; --brake: #ff5252; --go: #35d07f; --hold: #f4f7fa; --car: #4fd1ff; --goal: #ffd23f; }
   * { box-sizing: border-box; }
@@ -44,7 +44,7 @@
 <body>
 <canvas id="map" aria-label="Map with the planned route"></canvas>
 <aside>
-  <h1 id="title">San Andreas</h1>
+  <h1 id="title">SanAutoDreas</h1>
   <dl>
     <dt>Speed</dt><dd id="speed">–</dd>
     <dt>Planned here</dt><dd id="target">–</dd>
@@ -76,7 +76,7 @@
     <dl><dt>Crashes</dt><dd id="crashes">0</dd><dt>Time</dt><dd id="time">–</dd></dl>
   </section>
   <p id="help">Click the map to set the destination. Drag to pan, scroll to zoom.</p>
-  <div class="row"><button type="button" id="follow" aria-pressed="true">Follow the car</button></div>
+  <div class="row"><button type="button" id="follow" aria-pressed="true">Follow the car</button><button type="button" id="whole">Whole route</button></div>
 </aside>
 <footer>
   <div><span>Speed along the route, km/h</span><span><span class="key" style="--c:var(--go)">accelerate</span><span class="key" style="--c:var(--hold)">hold</span><span class="key" style="--c:var(--brake)">brake</span><span class="key" style="--c:var(--car)">driven</span></span></div>
@@ -186,8 +186,8 @@ function drawChart() {
   cx2.clearRect(0, 0, w, h);
   if (pts.length < 2) return;
   const top = Math.max(60, ...pts.map(p => p[2] * 3.6)) * 1.1, tele = state.telemetry || {}, here = tele.plan === plan.id ? tele.index : 0;
-  // a window of 800 m around the car, or the whole route if shorter
-  const span = Math.min(pts.length - 1, Math.round(800 / plan.step)), from = Math.max(0, Math.min(pts.length - 1 - span, here - Math.round(span * 0.25)));
+  // while driving a window of 800 m around the car, otherwise the whole route
+  const span = state.driving ? Math.min(pts.length - 1, Math.round(800 / plan.step)) : pts.length - 1, from = Math.max(0, Math.min(pts.length - 1 - span, here - Math.round(span * 0.25)));
   const X = i => 30 + (i - from) / span * (w - 34), Y = v => h - 14 - v * 3.6 / top * (h - 20);
   cx2.font = '11px system-ui'; cx2.fillStyle = '#93a1b0'; cx2.strokeStyle = '#2b3745'; cx2.lineWidth = 1;
   for (let v = 0; v < top; v += 40) { const y = Y(v / 3.6); cx2.beginPath(); cx2.moveTo(30, y); cx2.lineTo(w, y); cx2.stroke(); cx2.fillText(v, 2, y + 4); }
@@ -216,7 +216,7 @@ function bar(el, value, color) {
 
 function render() {
   const t = state.telemetry || {}, on = state.driving, c = on && t.corner;
-  $('speed').textContent = state.position ? `${kmh(state.speed)} km/h` : 'no position';
+  $('speed').textContent = state.position ? `${kmh(Math.abs(state.speed) < 1 ? 0 : state.speed)} km/h` : 'no position';
   $('target').textContent = on && t.target !== undefined ? `${kmh(t.target)} km/h` : '–';
   $('corner').textContent = c ? `${Math.abs(c.angle)}° ${c.angle > 0 ? 'left' : 'right'}, ${kmh(c.speed)} km/h` : '–';
   $('brakein').textContent = !c ? '–' : c.to_brake > 0 ? `${c.to_brake} m` : `now, apex in ${c.to_apex} m`;
@@ -231,7 +231,7 @@ function render() {
   const b = state.bench;
   $('bench').hidden = !b;
   if (b) {
-    $('title').textContent = 'Testbench, no game'; $('help').textContent = 'Click the map to set the destination, Shift+click to place the car. Drag to pan, scroll to zoom.';
+    $('title').textContent = 'SanAutoDreas testbench'; $('help').textContent = 'Click the map to set the destination, Shift+click to place the car. Drag to pan, scroll to zoom.';
     options($('route'), ['choose…', ...b.routes]); options($('style'), b.styles, b.style); options($('car'), b.cars, b.car);
     document.querySelectorAll('#factors button').forEach(x => x.setAttribute('aria-pressed', b.paused ? x.dataset.f === '0' : +x.dataset.f === b.factor));
     $('crashes').textContent = b.crashes; $('time').textContent = `${Math.floor(b.time / 60)}:${String(Math.floor(b.time % 60)).padStart(2, '0')}`;
@@ -276,6 +276,15 @@ $('clear').onclick = () => bench({ clear: true });
 $('blind').onclick = () => bench({ blind: 2 });
 $('block').onclick = e => { blockMode = !blockMode; e.target.setAttribute('aria-pressed', blockMode); };
 $('follow').onclick = e => e.target.setAttribute('aria-pressed', e.target.getAttribute('aria-pressed') !== 'true');
+$('whole').onclick = () => {
+  if (!plan.points.length) return;
+  const xs = plan.points.map(p => p[0]), ys = plan.points.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  // the free part of the window: right of the panel, above the chart
+  const left = 270, bottom = 160, w = canvas.clientWidth - left, h = canvas.clientHeight - bottom;
+  view.scale = Math.min(14, 0.82 * Math.min((w - 150) / Math.max(x1 - x0, 60), h / Math.max(y1 - y0, 60)));
+  view.cx = (x0 + x1) / 2 - left / 2 / view.scale; view.cy = (y0 + y1) / 2 - bottom / 2 / view.scale;
+  $('follow').setAttribute('aria-pressed', 'false'); zoomed = true; draw();
+};
 document.querySelectorAll('#factors button').forEach(b => b.onclick = () => bench(b.dataset.f === '0' ? { paused: true } : { paused: false, factor: +b.dataset.f }));
 
 let drag = null;

@@ -30,6 +30,7 @@ THE_CAMERA = 0xB6F028        # CCamera, a placeable like peds and vehicles
 RADAR_RANGE = 0xBA8314       # float, metres from the radar centre to its edge
 CURRENT_AREA = 0xB72914      # int, interior id the world is rendering (0 = outdoors)
 CAR_DENSITY = 0x8A5B20       # float, ambient vehicle density multiplier
+CLOCK_MINUTE, CLOCK_HOUR = 0xB70152, 0xB70153     # bytes, the time of day in the game
 PED_DENSITY = 0x8D2530       # float, ambient pedestrian density multiplier
 VEHICLE_POOL = 0xB74494      # CPool*: objects, in-use flags, size
 VEHICLE_SIZE = 0xA18         # bytes per vehicle slot
@@ -136,6 +137,11 @@ class Game:
         value = 1.0 if enabled else 0.0
         self.write(CAR_DENSITY, "<f", value)
         self.write(PED_DENSITY, "<f", value)
+
+    def set_clock(self, hour: int, minute: int = 0) -> None:
+        """Sets the time of day."""
+        self.write(CLOCK_HOUR, "<B", hour)
+        self.write(CLOCK_MINUTE, "<B", minute)
 
     def traffic(self) -> tuple[float, float]:
         """Current (car, pedestrian) density multipliers."""

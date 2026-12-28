@@ -19,6 +19,7 @@ from .. import BUILD_DIR, GAME_DIR, ROOT, SETTINGS, capture
 from ..paths import load_graph
 from ..planner import plan_drive
 from .bench import Bench
+from .record import Recorder, compose
 from .scoring import ROUTES_FILE, score
 
 
@@ -30,7 +31,7 @@ def api(port: int, path: str, body=None) -> dict:
         return json.loads(res.read())
 
 
-def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
+def run_route(name: str, spec: dict, graph, bench: Bench, port: int, record: bool = False) -> dict:
     route, plan = plan_drive(graph, graph.nearest(*spec["start"]), graph.nearest(*spec["goal"]), SETTINGS.drive, SETTINGS.car)
     line = plan.line
     d = line[3, :2] - line[0, :2]
@@ -44,6 +45,11 @@ def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
         if time.monotonic() > deadline:
             return out | {"result": "radar covered by another window" if capture.is_covered(bench.hwnd) else "not localized"}
         time.sleep(0.3)
+    film = None
+    if record:
+        bench.game.set_clock(11)                  # daylight, so there is something to see
+        film = Recorder(bench.hwnd, name)
+        time.sleep(0.6)
     api(port, "/api/goal", {"x": spec["goal"][0], "y": spec["goal"][1]})
     api(port, "/api/drive", {"on": True})
 
@@ -85,12 +91,20 @@ def run_route(name: str, spec: dict, graph, bench: Bench, port: int) -> dict:
     left = math.hypot(log[-1, 1] - line[-1, 0], log[-1, 2] - line[-1, 1])
     if result == "arrived" and left > 25:
         result = "stopped short"
-    return (out | {"result": result, "seconds": round(log[-1, 0] - log[0, 0]), "left_m": round(left),
+    times = None
+    if film:
+        time.sleep(1.5)
+        times = film.stop()
+    done = (out | {"result": result, "seconds": round(log[-1, 0] - log[0, 0]), "left_m": round(left),
                    "damage": round(1000 - health), "others_moving": others}
             | score(log[:, 0], log[:, 1:3], log[:, 3], log[:, 4], line))
+    if film:
+        done["frames_covered"] = film.covered
+        done["_film"] = (times, plan)
+    return done
 
 
-def main(names: list[str], label: str) -> None:
+def main(names: list[str], label: str, record: bool = False) -> None:
     specs = tomllib.loads(ROUTES_FILE.read_text(encoding="utf-8"))
     unknown = set(names) - set(specs)
     if unknown:
@@ -115,8 +129,11 @@ def main(names: list[str], label: str) -> None:
             for name in names or specs:
                 if results and results[-1]["result"] in ("wrecked", "overturned"):
                     print(bench.get_in_car(), flush=True)
-                results.append(run_route(name, specs[name], graph, bench, port))
+                results.append(run_route(name, specs[name], graph, bench, port, record))
+                film = results[-1].pop("_film", None)
                 print(json.dumps(results[-1]), flush=True)
+                if film:
+                    print("video:", compose(name, specs[name].get("title", name), *film, results[-1]), flush=True)
         finally:
             try:
                 api(port, "/api/drive", {"on": False})     # lets go of the keys before it is stopped

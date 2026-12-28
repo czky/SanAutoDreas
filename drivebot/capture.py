@@ -75,18 +75,26 @@ def is_foreground(hwnd: int) -> bool:
     return _user32.GetForegroundWindow() == hwnd
 
 
+def _covered_at(hwnd: int, points) -> bool:
+    l, t, r, b = window_rect(hwnd)
+    for fx, fy in points:
+        top = _user32.WindowFromPoint(wintypes.POINT(int(l + fx * (r - l)), int(t + fy * (b - t))))
+        if top and _user32.GetAncestor(top, 2) != hwnd:      # GA_ROOT
+            return True
+    return False
+
+
 def is_covered(hwnd: int) -> bool:
     """True if another window lies over the radar, in the lower left of the game's picture.
 
     Capture copies the screen, so it would show that window instead.
     """
-    l, t, r, b = window_rect(hwnd)
-    for fx, fy in ((0.08, 0.85), (0.136, 0.78), (0.136, 0.92), (0.19, 0.85)):
-        point = wintypes.POINT(int(l + fx * (r - l)), int(t + fy * (b - t)))
-        top = _user32.WindowFromPoint(point)
-        if top and _user32.GetAncestor(top, 2) != hwnd:      # GA_ROOT
-            return True
-    return False
+    return _covered_at(hwnd, ((0.08, 0.85), (0.136, 0.78), (0.136, 0.92), (0.19, 0.85)))
+
+
+def any_covered(hwnd: int) -> bool:
+    """True if another window lies over any part of the game's picture."""
+    return _covered_at(hwnd, [(x / 12 + 0.04, y / 9 + 0.05) for x in range(12) for y in range(9)])
 
 
 class WindowCapture:
