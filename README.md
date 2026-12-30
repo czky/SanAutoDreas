@@ -46,9 +46,9 @@ The long one: beach front, coast road, forest and a tunnel, from one city to the
 </tr>
 </table>
 
-| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
-|---|---|---|---|---|---|---|---|
-| **2:58.1** | 2:38.5 | 5.88 km | 119 km/h | 205 km/h | 13 | 4.2 m | 0.8% (a scrape) |
+| Time | Planned | Average | Top | Sharp corners | Off line, max | Damage |
+|---|---|---|---|---|---|---|
+| **2:58.1** | 2:38.5 | 119&nbsp;km/h | 205&nbsp;km/h | 13 | 4.2&nbsp;m | 0.8% (a scrape) |
 
 ### Los Santos to Las Venturas
 
@@ -65,9 +65,9 @@ Motorway north across the bridge, then nine quick corners through the city.
 </tr>
 </table>
 
-| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
-|---|---|---|---|---|---|---|---|
-| **1:45.6** | 1:35.1 | 3.23 km | 110 km/h | 209 km/h | 9 | 3.1 m | none |
+| Time | Planned | Average | Top | Sharp corners | Off line, max | Damage |
+|---|---|---|---|---|---|---|
+| **1:45.6** | 1:35.1 | 110&nbsp;km/h | 209&nbsp;km/h | 9 | 3.1&nbsp;m | none |
 
 ### Las Venturas Strip
 
@@ -84,9 +84,9 @@ The length of the Strip, flat out between the casinos, with a tight finish.
 </tr>
 </table>
 
-| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
-|---|---|---|---|---|---|---|---|
-| **0:55.0** | 0:48.8 | 1.82 km | 119 km/h | 178 km/h | 2 | 2.8 m | none |
+| Time | Planned | Average | Top | Sharp corners | Off line, max | Damage |
+|---|---|---|---|---|---|---|
+| **0:55.0** | 0:48.8 | 119&nbsp;km/h | 178&nbsp;km/h | 2 | 2.8&nbsp;m | none |
 
 ### Downtown Los Santos
 
@@ -103,9 +103,9 @@ City blocks with right-angle corners, and a fast kink in between taken at about 
 </tr>
 </table>
 
-| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
-|---|---|---|---|---|---|---|---|
-| **0:35.2** | 0:31.3 | 0.94 km | 96 km/h | 170 km/h | 3 | 2.7 m | none |
+| Time | Planned | Average | Top | Sharp corners | Off line, max | Damage |
+|---|---|---|---|---|---|---|
+| **0:35.2** | 0:31.3 | 96&nbsp;km/h | 170&nbsp;km/h | 3 | 2.7&nbsp;m | none |
 
 ### San Fierro hills
 
@@ -122,9 +122,9 @@ Up and down steep streets, through a tunnel, and along the seafront.
 </tr>
 </table>
 
-| Time | Planned | Distance | Average | Top speed | Sharp corners | Furthest off its line | Damage |
-|---|---|---|---|---|---|---|---|
-| **0:31.5** | 0:27.9 | 0.94 km | 108 km/h | 178 km/h | 2 | 4.6 m | none |
+| Time | Planned | Average | Top | Sharp corners | Off line, max | Damage |
+|---|---|---|---|---|---|---|
+| **0:31.5** | 0:27.9 | 108&nbsp;km/h | 178&nbsp;km/h | 2 | 4.6&nbsp;m | none |
 
 The long route touches something at the same place near San Fierro each time it is driven this fast. In the
 simulator about one random route in ten goes more than 4.5 m wide in `max`, so expect contact on roads that
