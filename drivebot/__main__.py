@@ -8,7 +8,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="python -m drivebot",
                                  description="Vision-based driving for single-player GTA San Andreas.")
     sub = ap.add_subparsers(dest="command", required=True, metavar="command")
-    sub.add_parser("setup", help="build the map and sprites from your game files (once)")
+    sub.add_parser("setup", help="build the maps and sprites from your game files (once)")
     p = sub.add_parser("launch", help="start the game windowed and load save slot 1")
     p.add_argument("--no-save", action="store_true", help="stop at the main menu")
     p = sub.add_parser("drive", help="web map with driving")
@@ -29,6 +29,7 @@ def main() -> None:
     p.add_argument("--style", help="override the style from config.toml")
     p.add_argument("--spread", type=float, default=0.15, help="how far the car may differ from its profile")
     p.add_argument("--trouble", action="store_true", help="add walls, blocked roads and moments without radar")
+    p.add_argument("--rain", action="store_true", help="wet roads, which are slippery")
     p.add_argument("--vision", action="store_true", help="draw the radar and read it back every tick (slower)")
     p = sub.add_parser("tune", help="search for the fastest safe [drive] settings for your car, in the simulator")
     p.add_argument("--seconds", type=float, default=60.0, help="how long to search")
@@ -36,6 +37,8 @@ def main() -> None:
     p.add_argument("routes", nargs="*", help="route names (default: all)")
     p.add_argument("--label", default="run", help="name for these results in build/benchmark.json")
     p.add_argument("--record", action="store_true", help="film each run, with a live map, to build/video")
+    p.add_argument("--laps", type=int, default=1, help="how many times to drive each route")
+    p.add_argument("--rain", action="store_true", help="on wet roads instead of dry ones")
     args = ap.parse_args()
 
     from .guard import NotSinglePlayer
@@ -44,6 +47,9 @@ def main() -> None:
         if args.command == "setup":
             from .radar import write_assets
             write_assets()
+            from .ground import build
+            print("building the ground map, this takes a minute")
+            build()
         elif args.command == "launch":
             from .launch import start
             start(load_save=not args.no_save)
@@ -67,7 +73,8 @@ def main() -> None:
             if args.style and args.style not in STYLES:
                 raise SystemExit(f"unknown style {args.style}. Known: {', '.join(STYLES)}")
             settings = with_style(SETTINGS, args.style) if args.style else SETTINGS
-            if not sim(settings, args.routes, args.random, args.seed, args.spread, args.vision, args.trouble):
+            if not sim(settings, args.routes, args.random, args.seed, args.spread, args.vision, args.trouble,
+                       args.rain):
                 raise SystemExit(1)
         elif args.command == "tune":
             from . import SETTINGS
@@ -75,7 +82,7 @@ def main() -> None:
             tune(SETTINGS, args.seconds)
         elif args.command == "benchmark":
             from .harness.benchmark import main as benchmark
-            benchmark(args.routes, args.label, args.record)
+            benchmark(args.routes, args.label, args.record, args.laps, args.rain)
     except NotSinglePlayer as e:
         raise SystemExit(f"refusing to run: {e}")
     except KeyboardInterrupt:

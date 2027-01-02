@@ -65,7 +65,11 @@ def focus(hwnd: int) -> bool:
     try:
         _user32.ShowWindow(hwnd, 9)  # SW_RESTORE
         _user32.BringWindowToTop(hwnd)
-        return bool(_user32.SetForegroundWindow(hwnd))
+        if not _user32.SetForegroundWindow(hwnd):
+            _user32.keybd_event(0xFF, 0, 0, 0)      # Windows may ask for recent input first: a key that means nothing
+            _user32.keybd_event(0xFF, 0, 2, 0)
+            _user32.SetForegroundWindow(hwnd)
+        return is_foreground(hwnd)
     finally:
         if attached:
             _user32.AttachThreadInput(me, front, False)

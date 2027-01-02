@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from drivebot.config import STYLES, CarProfile, DriveSettings
-from drivebot.driver import Command, KeyMixer, MotionEstimator, Plan, RouteFollower
+from drivebot.driver import Command, KeyMixer, Plan, RouteFollower
 from drivebot.route import drive_line, find_route, start_node
 from tests.support import car_on, grid_town, simulate
 
@@ -33,13 +33,13 @@ class DriverTest(unittest.TestCase):
 
     def test_copes_with_a_car_unlike_its_profile(self):
         line = drive_line(self.town, self.stairs)
-        for car in (CarProfile("sharp", 1.3, 4.0, 0.3, 0.1), CarProfile("dull", 0.75, 6.0, 0.6, 0.2)):
+        for car in (CarProfile("sharp", steer_lag=0.05, steer_power=1.6, grip=18.0), CarProfile("dull", steer_lag=0.11, steer_power=2.4, grip=12.5)):
             status, _, worst, _ = simulate(line, DriveSettings(), CarProfile(), car_on(line, car))
             self.assertEqual(status, "arrived")
             self.assertLess(worst, 7.0)
 
     def test_a_matching_profile_keeps_a_sluggish_car_on_the_road(self):
-        cfg, truck = style("fast"), CarProfile("truck", 0.6, 8.0, 0.7, 0.25)
+        cfg, truck = style("fast"), CarProfile("truck", steer_lag=0.16, steer_lock=0.42, front=2.2, rear=2.2, spin=5.0, grip=9.0, brake=6.0, accel=4.0)
         line = drive_line(self.town, self.stairs, cfg)
         status, _, matched, _ = simulate(line, cfg, truck, car_on(line, truck))
         _, _, default, _ = simulate(line, cfg, CarProfile(), car_on(line, truck))
@@ -136,25 +136,6 @@ class DriverTest(unittest.TestCase):
             ticks = [mixer.keys(Command(0.0, steer, "driving")) for _ in range(100)]
             self.assertAlmostEqual(sum(key in k for k in ticks), 30, delta=1)
             self.assertFalse(any(other in k for k in ticks))
-
-    def test_motion_estimate(self):
-        motion = MotionEstimator()
-        for i in range(20):                       # 12 m/s, turning left through the +-pi seam
-            t = i * 0.05
-            h = 3.0 + 0.5 * t
-            speed, rate = motion.update(t, x := (x if i else 0.0) - math.sin(h) * 0.6, y := (y if i else 0.0) + math.cos(h) * 0.6,
-                                        math.remainder(h, math.tau))
-        self.assertAlmostEqual(speed, 12.0, delta=0.15)
-        self.assertAlmostEqual(rate, 0.5, delta=0.01)
-        self.assertEqual(motion.update(5.0, 900.0, 0.0, 0.0), (0.0, 0.0))       # teleported: start over
-
-    def test_reversing_is_negative_speed_and_never_braked(self):
-        motion = MotionEstimator()
-        for i in range(20):
-            speed, _ = motion.update(i * 0.05, 0.0, -6.0 * i * 0.05, 0.0)       # facing north, moving south
-        self.assertAlmostEqual(speed, -6.0, delta=0.01)
-        line = np.column_stack([np.zeros(200), np.arange(200) * 2.0, np.full(200, 15.0)])
-        self.assertGreater(RouteFollower(Plan(line)).update(0.0, 50.0, 0.0, speed).throttle, 0.5)
 
 
 if __name__ == "__main__":

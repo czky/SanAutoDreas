@@ -8,7 +8,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from .config import DriveSettings
+from .gamemap import in_zones
 from .paths import RoadGraph
+from .racing import heights, race_line, spaced
 
 # Average speeds on motorways, roads and minor roads, m/s, assumed when searching. Which fits
 # depends on the corners of the route, so the planner tries them all and times each result.
@@ -29,9 +31,7 @@ EDGE_ROOM = 0.3       # metres the racing line may move from the lane towards th
 
 
 def _resample(pts: np.ndarray, step: float = LINE_STEP) -> np.ndarray:
-    dist = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts[:, :2], axis=0), axis=1))])
-    s = np.linspace(0.0, dist[-1], max(3, int(dist[-1] / step) + 1))
-    return np.stack([np.interp(s, dist, pts[:, k]) for k in range(pts.shape[1])], axis=1)
+    return spaced(pts, step)
 
 
 def _racing_line(pts: np.ndarray, width: float, rounds: int = 600) -> np.ndarray:
@@ -108,13 +108,14 @@ def _ease_corners(pts: np.ndarray, radius: float, rounds: int = 60) -> np.ndarra
 
 def drive_line(g: RoadGraph, nodes: list[int], cfg: DriveSettings = DriveSettings(),
                start: tuple[float, float] | None = None, min_radius: float = 5.0, blocks=()) -> np.ndarray:
-    """The line to drive along a route: (M, 3) rows of x, y and a speed cap,
-    one every LINE_STEP metres, beginning at `start` (the car) if given.
+    """The line to drive along a route: (M, 5) rows of x, y, speed cap, height
+    and whether the air is thick there (gamemap.drag_zones), one every LINE_STEP metres, beginning at `start` (the car) if given.
 
     Road nodes sit on the centre line of two-way roads, so the line is moved
     into the driving lane there. Corners are rounded, to no less than the car's
     `min_radius` where there is room, and the line leads around `blocks`. The
-    cap comes from the road type.
+    cap comes from the road type. With `edge_margin` set and the ground map
+    built, the whole road is used instead of the lane.
     """
     pts = g.pos[nodes, :2].astype(np.float64)
     cap = np.where(g.minor[nodes], cfg.minor_speed,
@@ -134,16 +135,26 @@ def drive_line(g: RoadGraph, nodes: list[int], cfg: DriveSettings = DriveSetting
         pts = pts + shift
         beside = np.append(two_way, two_way[-1]) | np.insert(two_way, 0, two_way[0])
         edge = np.where(beside, -math.copysign(EDGE_ROOM, cfg.lane_offset), 0.0)
-    pts = np.column_stack([pts, cap, g.pos[nodes, 2], edge])
+    pts = np.column_stack([pts, cap, g.pos[nodes, 2] if g.ground is None else g.ground.node_z[nodes], edge])
     if start is not None and np.hypot(*(pts[0, :2] - start)) > LINE_STEP:
         pts = np.vstack([[start[0], start[1], cap[0], pts[0, 3], pts[0, 4]], pts])
     for _ in range(2):   # Chaikin corner cutting
         q, r = 0.75 * pts[:-1] + 0.25 * pts[1:], 0.25 * pts[:-1] + 0.75 * pts[1:]
         pts = np.vstack([pts[:1], np.stack([q, r], axis=1).reshape(-1, 5), pts[-1:]])
-    pts = _racing_line(_resample(pts), cfg.line_width)
-    if len(pts) > 20:
-        pts = _hilltops(pts, cfg.cresting)
-    return _ease_corners(_go_around(pts, blocks), 1.3 * min_radius)[:, :3]
+    if g.ground is not None and cfg.edge_margin > 0:
+        pts = race_line(g.ground, pts, cfg.edge_margin, LINE_STEP)
+    else:
+        pts = _racing_line(_resample(pts), cfg.line_width)
+        if g.ground is not None:
+            pts[:, 3] = heights(g.ground, pts, pts[:, 3])
+        elif len(pts) > 20:
+            pts = _hilltops(pts, cfg.cresting)
+    pts = _ease_corners(_go_around(pts, blocks), 1.3 * min_radius)[:, :4]
+    thick = np.zeros(len(pts)) if g.drag is None else in_zones(g.drag, pts[:, 0], pts[:, 1], pts[:, 3]).astype(float)
+    pts = np.column_stack([pts, thick])
+    if g.ground is None:
+        pts[:, 3] = 0.0            # the road graph's own heights are too coarse for slopes
+    return pts
 
 
 def start_node(g: RoadGraph, x: float, y: float, facing: float | None, closed=()) -> int:

@@ -38,6 +38,7 @@ FLAG_BOATS = 1 << 7
 FLAG_MINOR = 1 << 8      # a quarter of all nodes: alleys and tracks ambient traffic avoids
 FLAG_HIGHWAY = 1 << 13
 FLAG_PARKING = 1 << 21
+CLIFF = 0.8              # height per metre of a link that no car can drive: a few lead off a bridge or down a cliff
 
 
 @dataclass
@@ -52,6 +53,8 @@ class RoadGraph:
     lanes: np.ndarray      # (E,) uint8 lanes in the direction of travel
     oncoming: np.ndarray   # (E,) uint8 lanes in the opposite direction
     indptr: np.ndarray     # (N + 1,) CSR row pointers into the edge arrays
+    ground: object = None  # ground.Ground: where the road really is, if `setup` has built that map
+    drag: np.ndarray | None = None     # gamemap.drag_zones
 
     @property
     def highway(self) -> np.ndarray:
@@ -91,7 +94,9 @@ def _read_area(path: Path):
     return nodes[:nveh], navi, links, navilinks
 
 
-def load_graph(paths_dir: str | Path) -> RoadGraph:
+def load_graph(paths_dir: str | Path, with_ground: bool = True) -> RoadGraph:
+    from .gamemap import drag_zones
+    from .ground import load_ground
     paths_dir = Path(paths_dir)
     areas = [_read_area(paths_dir / f"NODES{i}.DAT") for i in range(AREAS)]
     base = np.cumsum([0] + [len(a[0]) for a in areas])
@@ -117,6 +122,8 @@ def load_graph(paths_dir: str | Path) -> RoadGraph:
                     continue  # link into a ped node or a missing area
                 b = int(base[tgt_area]) + tgt_node
                 if blocked[a] or blocked[b]:
+                    continue
+                if abs(pos[a, 2] - pos[b, 2]) > CLIFF * np.linalg.norm(pos[a] - pos[b]):
                     continue
                 nl = int(navilinks[k])
                 nav = areas[nl >> 10][1][nl & 0x3FF]
@@ -144,4 +151,5 @@ def load_graph(paths_dir: str | Path) -> RoadGraph:
     oncoming = np.asarray(oncoming, np.uint8)[order]
     length = np.linalg.norm(pos[dst] - pos[src], axis=1).astype(np.float32)
     indptr = np.searchsorted(src, np.arange(len(pos) + 1)).astype(np.int32)
-    return RoadGraph(pos, flags, flood, src, dst, length, lanes, oncoming, indptr)
+    return RoadGraph(pos, flags, flood, src, dst, length, lanes, oncoming, indptr, load_ground() if with_ground else None,
+                     drag_zones(Path(paths_dir).parent))

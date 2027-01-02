@@ -20,7 +20,8 @@ from .scoring import ROUTES_FILE
 from .sim import NoisyEye, _init, _worker, drive, random_routes, vary
 
 RANGES = {"tracking": (0.8, 3.5), "steering": (0.6, 1.0), "line_width": (0.0, 2.0), "lookahead_min": (4.0, 9.0),
-          "lookahead_time": (0.3, 1.0), "corner_speed": (3.5, 6.0)}
+          "lookahead_time": (0.3, 1.0), "corner_speed": (3.5, 6.0), "keep_line": (1.5, 8.0), "keep_speed": (0.5, 5.0),
+          "hurry": (0.2, 2.0), "calm": (0.0, 0.3), "cresting": (5.0, 14.0), "edge_margin": (1.9, 3.0)}
 SAFE = 3.0          # metres off the line that cost nothing
 
 
@@ -48,7 +49,7 @@ def main(settings: Settings, seconds: float = 60.0, routes: int = 24, seed: int 
             while len(batch) < 4:
                 change = {}
                 for name, (lo, hi) in RANGES.items():
-                    if rng.random() < 0.5:
+                    if getattr(best, name) and rng.random() < 0.5:          # what is switched off stays off
                         change[name] = float(np.clip(getattr(best, name) + rng.normal(0, spread * (hi - lo)), lo, hi))
                 batch.append(replace(best, **change))
             jobs = [(i, spec, cfg, seed + k) for i, cfg in enumerate(batch) for k, spec in enumerate(specs)]

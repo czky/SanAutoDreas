@@ -136,26 +136,29 @@ have not been tried. The `fast` style is calmer: Los Santos to Las Venturas take
 flowchart LR
   A[Screen] --> B[Read the radar]
   B --> C[Position and heading]
-  D[Road graph] --> E[Routes, racing line, brake points]
+  D[Road graph and ground map] --> E[Routes, racing line, brake points]
   C --> F[Pilot]
   E --> F
   F --> G[Key presses]
 ```
 
 1. **Where am I?** The radar is cut out of the picture and turned by the little "N" on its rim. It is then
-   matched against the whole map, and blended with the car's own motion. If an icon covers the N, the rotation is
-   found from the map picture itself.
+   matched against the whole map. If an icon covers the N, the rotation is found from the map picture itself. The
+   readings are then blended with what the pressed keys should have made the car do, sliding included.
 2. **Where to?** Several routes are searched on the game's road graph. Each is worked out down to the last
-   brake point, and the fastest wins.
-3. **How fast?** Every bend has a speed the tyres allow. Going backwards from it gives the latest point to brake;
-   braking and turning share one grip budget.
-4. **Drive.** Steering follows the bend of the line and corrects offset and angle. Keys are all or nothing, so
-   half steering is sent as short pulses.
+   brake point, and the fastest wins. In `max`, the line uses the whole width of the real road, as found in the
+   game's collision files, and keeps away from lamp posts and kerbs.
+3. **How fast?** Every bend has a speed the tyres allow. Going backwards from it gives the latest point to brake.
+   Slopes count, as do hilltops, where the car gets light, and the zones in which the game thickens the air.
+   Rain takes a quarter of the grip: the car notices from how it answers the keys, and plans its speeds again.
+4. **Drive.** Keys are all or nothing, so 20 times a second about a hundred key sequences are tried on a model of
+   the car. The one that stays closest to the line at the planned speed is pressed.
 5. **Trouble?** Short radar losses are bridged, long ones end with the handbrake. When stuck it backs up, goes
    around what is in the way, or takes another road.
 
-The limits are measured, not guessed. `calibrate` drives a car down a runway and finds its steering, grip, brakes
-and top speed. For the Infernus that is 25 m/s² of braking and cornering, and 230 km/h.
+The limits are measured, not guessed. `calibrate` throws a car about on a runway and fits a tyre model to it. For
+the Infernus that gives 23 m/s² of cornering, 26 m/s² of braking, and wheels that lock: it cannot brake and turn at
+the same time, so it does most of its braking before the bend.
 
 ## Quick start
 
@@ -200,7 +203,7 @@ All start with `python -m drivebot`.
 
 | Command | What it does |
 |---|---|
-| `setup` | Builds the map from your game files |
+| `setup` | Builds the maps from your game files; takes about a minute |
 | `launch` | Starts the game in a window and loads save slot 1 |
 | `drive` | Web map with driving |
 | `watch` | The same map with live position only; never presses a key |
@@ -209,7 +212,7 @@ All start with `python -m drivebot`.
 | `tune` | Searches for the fastest safe settings for your car |
 | `car NAME` | Has the game park a car, such as `infernus`, and gets in |
 | `calibrate NAME` | Measures the current car and saves it as a profile |
-| `benchmark` | Drives the routes in the game and scores them; `--record` films them |
+| `benchmark` | Drives the routes in the game and scores them, each lap in an undamaged car; `--record` films them |
 
 ## Make it yours
 
@@ -236,10 +239,11 @@ python -m drivebot sim sf-hills --vision
 - `--random N` drives N random routes anywhere on the map; `--seed` picks a different set.
 - `--spread` makes the car differ from its profile, as a real one does (15% by default).
 - `--trouble` adds walls, blocked roads and moments without radar.
+- `--rain` makes the roads wet. `benchmark` takes it too; without it, the weather is held dry to keep times comparable.
 - `--vision` draws the radar every tick and reads it back. Slower, so use one short route.
 
 A run fails if the car strays more than 4.5 m from its line, or with `--trouble` if it does not arrive. Each
-failure is saved as a picture in `build/sim/`. There are no slopes or kerbs, so confirm with `benchmark`.
+failure is saved as a picture in `build/sim/`. There are slopes but no kerbs, so confirm with `benchmark`.
 
 Unit tests, of which those that need the game's files skip themselves without them:
 
@@ -254,6 +258,8 @@ python -m unittest discover -t . -s tests
 - **Backing up** and going around obstacles is tested in the simulator. In the game it has not been needed yet.
 - **Single-player only.** It checks the running game and refuses to start if a multiplayer client or an anti-cheat
   is loaded. Most servers ban automation, and support for them is out of scope.
+- **It needs its time slice.** Keys are chosen 20 times a second. If other programs keep the computer too busy, it
+  notices and drives slower.
 - **Game memory** is read and written by the test tools, to place the car, turn traffic off and score a run. The
   driving itself never uses it.
 
@@ -262,9 +268,12 @@ python -m unittest discover -t . -s tests
 | Part | Role |
 |---|---|
 | `minimap.py`, `tracker.py` | Radar picture to position and heading |
+| `estimate.py` | Blending the readings with the car's own motion |
 | `radar.py`, `paths.py` | Map, sprites and road graph from the game's files |
-| `route.py`, `planner.py` | Route search, racing line, choosing the fastest plan |
-| `driver.py` | Speed plan, steering, pedals, key pulses |
+| `gamemap.py`, `ground.py` | The ground from the game's collision files: height, road, obstacles |
+| `route.py`, `racing.py`, `planner.py` | Route search, racing line, choosing the fastest plan |
+| `tyres.py` | How a car moves: one model for planning, driving, estimating and the simulator |
+| `driver.py`, `foresight.py` | Speed plan, and choosing the keys by looking ahead |
 | `pilot.py` | What to do each tick, and recovery from trouble |
 | `drive.py`, `server.py`, `web/` | The live loop and the web map |
 | `guard.py` | The single-player check |

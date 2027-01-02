@@ -15,19 +15,24 @@ import math
 from dataclasses import dataclass
 
 from .config import Settings
-from .driver import Command, KeyMixer, MotionEstimator, RouteFollower
+from .driver import Command, KeyMixer, RouteFollower
+from .estimate import Estimate
+from .foresight import grip_left
+from .tyres import GRAVITY
 from .server import AppState
 
-BELIEVE = 0.45          # share of the gap to a new position reading taken per tick
-ODD = 2.5               # metres; a reading further off than this is probably wrong
-ODD_FOR = 0.4           # seconds such readings must persist before they are believed
 RECKON = 0.8            # seconds to keep driving on estimated position
 STUCK_AFTER = 1.5       # seconds without PROGRESS metres of movement
 PROGRESS = 1.0
 OFF_ROAD = 3.5          # further than this from the line, a stop means hitting something beside the road
 REPLAN_EVERY = 1.0      # seconds, at most this often when off the route
+LOST_AFTER = 6.0        # seconds of moving beside the line without getting any further along it
 GIVE_UP = 8             # attempts at one place
+BACK_SPEED = 7.0        # m/s in reverse
 GENTLE_SPEED = 7.0      # m/s for the first metres after a recovery
+TICK_LATE = 0.07        # seconds between ticks, on average, above which the computer is too busy to drive fast...
+TICK_METRES = 1.8       # ...and then the metres to cover per tick at most
+EASE = 4.0              # m/s^2, how gently that limit comes and goes: braking hard in a bend is worse than being late
 GENTLE_FOR = 20.0       # metres
 
 
@@ -43,12 +48,12 @@ class Reverse:
 class Pilot:
     def __init__(self, state: AppState, settings: Settings):
         self._state, self._car = state, settings.car
-        self._mixer, self._motion = KeyMixer(settings.keys), MotionEstimator()
-        self._brake_key, self._handbrake = settings.keys.brake, settings.keys.handbrake
-        self.speed = self.turn_rate = 0.0
+        self._mixer, self._estimate = KeyMixer(settings.keys), Estimate(settings.car)
+        self._names, self._brake_key, self._handbrake = settings.keys, settings.keys.brake, settings.keys.handbrake
+        self.speed = self.turn_rate = self.side = 0.0
         self.pose: tuple[float, float, float] | None = None
         self._seen = self._now = 0.0
-        self._odd_since: float | None = None
+        self._gap, self._cap = 0.05, math.inf       # seconds between ticks lately, and the speed they allow
         self.stop()
 
     def stop(self) -> None:
@@ -58,26 +63,46 @@ class Pilot:
         self._anchor: tuple[float, float, float] | None = None
         self._attempts, self._trouble, self._gentle = 0, None, None
         self._replanned = -REPLAN_EVERY
+        self._mark = (-1, 0.0)                      # furthest point of the line reached, and when
 
     def pause(self) -> None:
         """The game is not running: nothing that happened before counts."""
-        self._motion.reset()
+        self._estimate.reset()
         self._anchor = None
         self._seen = self._now
 
     def tick(self, now: float, fix) -> set[str]:
         """Keys to hold, given this tick's position fix (None if the radar could not be read)."""
-        state, dt = self._state, min(0.2, now - self._now)
+        down = self._tick(now, fix)
+        if self.follower is not None:
+            k = self._names            # what is really pressed, whoever decided it
+            self.follower.foresight.keys = ((k.left in down) - (k.right in down) + 0.0,
+                                            (k.accelerate in down) - (k.brake in down) + 0.0)
+        return down
+
+    def _tick(self, now: float, fix) -> set[str]:
+        state, dt = self._state, min(0.6, now - self._now)
+        if now - self._now > 0.6:
+            self._anchor = None                     # the loop was held up, which says nothing about the car
         self._now = now
+        self._gap += (dt - self._gap) * 0.025
+        if self._gap > TICK_LATE:
+            self._cap = max(TICK_METRES / self._gap, min(self._cap, self.speed + 1.0) - EASE * dt)
+        else:
+            self._cap = self._cap + EASE * dt if self._cap < self._car.top_speed else math.inf
+        self._predict(dt)
         if fix is not None:
             facing = fix.heading if fix.facing is None else fix.facing
-            push = self.cmd.throttle * (self._car.accel if self.cmd.throttle > 0 else self._car.brake)
-            if self._reverse or self.speed < 1.0:
-                push = 0.0
-            self.speed, self.turn_rate = self._motion.update(now, fix.x, fix.y, facing, push)
-            x, y = self._fuse(now, dt, fix.x, fix.y, facing)
-            self.pose, self._seen = (x, y, facing), now
-            state.report(x, y, facing, self.speed)
+            if now - self._seen > 1.0:
+                self._estimate.reset()
+            self._estimate.correct(now - self._seen, fix.x, fix.y, facing)
+            self._seen = now
+        if self._estimate.s is not None:
+            x, y, facing, self.speed = map(float, self._estimate.s[:4])
+            self.turn_rate, self.pose = float(self._estimate.s[5]), (x, y, facing)
+            self.side = float(self._estimate.s[4])
+            if fix is not None:
+                state.report(x, y, math.remainder(facing, math.tau), self.speed)
         if not state.driving:
             if self.follower is not None or self._trouble:
                 self.stop()
@@ -95,49 +120,37 @@ class Pilot:
                 # the brake key reverses once the car stands, so the handbrake does the last part
                 hard = blind < RECKON + 0.9 * self.speed / self._car.brake
                 return {self._brake_key if hard else self._handbrake}
-            x, y, facing = self.pose
-            if self.follower is not None and not self._reverse:
-                # the last turn rate fades into the one the road asks for
-                road = float(self.follower.plan.curvature[self.follower.index]) * self.speed
-                self.turn_rate += (road - self.turn_rate) * min(1.0, dt / 0.25)
-            self.pose = (x - math.sin(facing) * self.speed * dt, y + math.cos(facing) * self.speed * dt,
-                         facing + self.turn_rate * dt)
         return self._drive(now)
 
-    def _fuse(self, now: float, dt: float, x: float, y: float, facing: float) -> tuple[float, float]:
-        """Blends a position reading with where the car should be by its own motion.
-
-        Single readings can be metres off; the car cannot jump. Readings that
-        disagree are held back unless they keep saying the same thing.
-        """
-        if self.pose is None or now - self._seen > 1.0:
-            self._odd_since = None
-            return x, y
-        px, py, before = self.pose
-        mid = before + math.remainder(facing - before, math.tau) / 2
-        px, py = px - math.sin(mid) * self.speed * dt, py + math.cos(mid) * self.speed * dt
-        gap = math.hypot(x - px, y - py)
-        if gap > ODD + 0.03 * abs(self.speed):
-            self._odd_since = self._odd_since or now
-            if gap > 30.0 or now - self._odd_since > ODD_FOR:
-                self._odd_since = None
-                return x, y
-            share = 0.08
-        else:
-            self._odd_since, share = None, BELIEVE
-        return px + share * (x - px), py + share * (y - py)
+    def _predict(self, dt: float) -> None:
+        """Moves the estimate on by what the car felt of the keys since the last tick."""
+        if self.follower is None or not self._state.driving:
+            return self._estimate.predict(dt, ours=False)
+        f = self.follower
+        slope = GRAVITY * float(f.plan.slope[f.index]) + float(f.plan.drag[f.index]) * self.speed ** 2
+        load = float(grip_left(f.plan, f.index, self.speed))
+        for seconds, wheel, pedal in f.foresight.held(dt):
+            self._estimate.predict(seconds, wheel, pedal, slope, self._reverse is None, load)
 
     def _drive(self, now: float) -> set[str]:
         state, (x, y, facing) = self._state, self.pose
+        if state.waiting and self.follower is not None:
+            self._anchor, self.cmd = None, Command(0.0, 0.0, "planning")
+            return {self._brake_key} if self.speed > 3.0 else set()
         if self.follower is None or self._route_id != state.route_id:
-            self.follower, self._route_id = RouteFollower(state.plan), state.route_id
+            self.follower, self._route_id, self._mark = RouteFollower(state.plan), state.route_id, (-1, now)
         if self._reverse:
             return self._back_up(now)
         limit = math.inf
         if self._gentle and math.hypot(x - self._gentle[0], y - self._gentle[1]) < GENTLE_FOR:
             limit = GENTLE_SPEED
-        cmd = self.cmd = self.follower.update(x, y, facing, self.speed, self.turn_rate, limit)
-        if cmd.status == "off-route":
+        note = "Rejoining the road" if limit < math.inf else "The computer is busy: driving slower" if self._cap < math.inf else ""
+        limit = min(limit, self._cap)
+        self.follower.adapt(self._estimate.hold, self._estimate.doubt)
+        cmd = self.cmd = self.follower.update(x, y, facing, self.speed, self.turn_rate, limit, 0.0, self.side)
+        if self.follower.index > self._mark[0] or self.follower.off < OFF_ROAD:
+            self._mark = (self.follower.index, now)
+        if cmd.status == "off-route" or now - self._mark[1] > LOST_AFTER:
             if now - self._replanned > REPLAN_EVERY:
                 self._replanned = now
                 state.note = "Off the route: planning again"
@@ -150,7 +163,7 @@ class Pilot:
             return set()
         if self._anchor is None or math.hypot(x - self._anchor[0], y - self._anchor[1]) > PROGRESS:
             self._anchor = (x, y, now)
-            state.note = "Rejoining the road" if limit < math.inf else ""
+            state.note = note
             if self._trouble and math.hypot(x - self._trouble[0], y - self._trouble[1]) > 40.0:
                 self._attempts, self._trouble = 0, None
         elif now - self._anchor[2] > STUCK_AFTER:
@@ -196,5 +209,5 @@ class Pilot:
             self.cmd = Command(0.0, 0.0, "driving")
             return set()
         # going backwards the nose swings away from the steered side
-        self.cmd = Command(-1.0, max(-1.0, min(1.0, -error / 0.4)), "reversing")
+        self.cmd = Command(-1.0 if self.speed > -BACK_SPEED else 0.0, max(-1.0, min(1.0, -error / 0.4)), "reversing")
         return self._mixer.keys(self.cmd)

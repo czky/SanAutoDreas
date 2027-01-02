@@ -24,6 +24,10 @@ _kernel32.WriteProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctype
 
 PROCESS_ACCESS = 0x0008 | 0x0010 | 0x0020 | 0x0400  # VM_OPERATION, VM_READ, VM_WRITE, QUERY_INFORMATION
 
+FORCED_WEATHER = 0xC81318    # int16, -1 to let it change by itself
+NEW_WEATHER, OLD_WEATHER = 0xC8131C, 0xC81320     # int16, the weather it is changing to and from
+WET_ROADS = 0xC81308         # float, 0 dry to 1 soaked
+SUNNY, RAINY = 1, 8
 PLAYER_PED = 0xB6F5F0        # CPed*
 PLAYER_VEHICLE = 0xBA18FC    # CVehicle*, null on foot
 THE_CAMERA = 0xB6F028        # CCamera, a placeable like peds and vehicles
@@ -143,6 +147,17 @@ class Game:
         self.write(CLOCK_HOUR, "<B", hour)
         self.write(CLOCK_MINUTE, "<B", minute)
 
+    def set_weather(self, number: int | None) -> None:
+        """Holds the weather at SUNNY or RAINY, or lets it go its own way again with None."""
+        if number is not None:
+            self.write(OLD_WEATHER, "<h", number)
+            self.write(NEW_WEATHER, "<h", number)
+        self.write(FORCED_WEATHER, "<h", -1 if number is None else number)
+
+    def wet_roads(self) -> float:
+        """0 dry to 1 soaked."""
+        return self.read(WET_ROADS, "<f")
+
     def traffic(self) -> tuple[float, float]:
         """Current (car, pedestrian) density multipliers."""
         return self.read(CAR_DENSITY, "<f"), self.read(PED_DENSITY, "<f")
@@ -185,7 +200,7 @@ class Game:
         self.write(saved[0], "<32B", *saved[1])
 
     def vehicle_list(self) -> list[dict]:
-        """Every vehicle in the world: model id, position, heading, and the offset to its driver's door."""
+        """Every vehicle in the world: address, model id, position, heading, and the offset to its driver's door."""
         pool = self.read(VEHICLE_POOL, "<I")
         objects, flags, size = self.read(pool, "<IIi")
         found = []
@@ -199,7 +214,7 @@ class Game:
             rx, ry = self.read(matrix, "<2f")
             fx, fy = self.read(matrix + OFF_MATRIX_FORWARD, "<2f")
             x, y, z = self.read(matrix + OFF_MATRIX_POS, "<3f")
-            found.append({"model": self.read(entity + OFF_MODEL, "<H"), "x": x, "y": y, "z": z,
+            found.append({"at": entity, "model": self.read(entity + OFF_MODEL, "<H"), "x": x, "y": y, "z": z,
                           "heading": _heading(fx, fy), "left": (-rx, -ry)})
         return found
 

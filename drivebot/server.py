@@ -33,12 +33,17 @@ STATIC = {
 
 
 class AppState:
-    """Shared between the web server and the driving loop."""
+    """Shared between the web server and the driving loop.
+
+    Planning a long route takes a second or more. Nobody waits for it but the one who asked, and with
+    `background` the driving loop does not wait for its own plans either: `waiting` says one is on its way."""
 
     def __init__(self, graph: RoadGraph, drive: DriveSettings = DriveSettings(),
-                 car: CarProfile = CarProfile(), can_drive: bool = True):
+                 car: CarProfile = CarProfile(), can_drive: bool = True, background: bool = False):
         self.graph, self._drive, self._car, self.can_drive = graph, drive, car, can_drive
-        self._lock = threading.Lock()
+        self._background, self.waiting, self._asked = background, False, 0
+        self._planning = threading.Lock()         # one plan at a time...
+        self._lock = threading.Lock()             # ...and never held for long
         self.position: dict | None = None
         self.start: dict | None = None
         self.goal: dict | None = None
@@ -58,7 +63,7 @@ class AppState:
         """Sets "goal" or "start" and plans again."""
         with self._lock:
             setattr(self, name, {"x": x, "y": y})
-            self._replan()
+        self._replan()
 
     def report(self, x: float, y: float, heading: float, speed: float) -> None:
         """Called by the driving loop for every position fix."""
@@ -66,37 +71,60 @@ class AppState:
             first = self.position is None
             self.position = {"x": round(x, 1), "y": round(y, 1), "heading": heading}
             self.speed = speed
-            if first:
-                self._replan()
+        if first:
+            self.replan()
 
     def _replan(self) -> None:
-        origin = self.position or self.start
-        self.route, self.plan, self.line = None, None, None
-        self.route_id += 1
-        if origin is None or self.goal is None:
-            return
-        g, facing = self.graph, origin.get("heading")
-        found = plan_drive(g, start_node(g, origin["x"], origin["y"], facing, self._slow),
-                           g.nearest(self.goal["x"], self.goal["y"]), self._drive, self._car, facing=facing,
-                           at=(origin["x"], origin["y"]), speed=self.speed, extra=self._slow, blocks=self._blocks)
-        if found is None:
-            return
-        self.plan = found[1]
-        self.line = self.plan.line
-        self.route = {"length": round(len(self.line) * self.plan.step, 1), "seconds": round(self.plan.seconds, 1)}
+        """Plans with what is known now. The old plan stays in use until the new one is there."""
+        with self._planning:
+            with self._lock:
+                origin, goal, slow, blocks = self.position or self.start, self.goal, dict(self._slow), list(self._blocks)
+                drive, car, speed = self._drive, self._car, self.speed
+            plan = None
+            if origin is not None and goal is not None:
+                g, facing = self.graph, origin.get("heading")
+                found = plan_drive(g, start_node(g, origin["x"], origin["y"], facing, slow), g.nearest(goal["x"], goal["y"]),
+                                   drive, car, facing=facing, at=(origin["x"], origin["y"]), speed=speed, extra=slow, blocks=blocks)
+                plan = found[1] if found else None
+            with self._lock:
+                self.plan, self.line, self.route = plan, None, None
+                if plan is not None:
+                    self.line = plan.line
+                    self.route = {"length": round(len(plan.line) * plan.step, 1), "seconds": round(plan.seconds, 1)}
+                else:
+                    self.driving = False
+                self.route_id += 1
 
     def set_driving(self, on: bool) -> None:
         """Starting plans from where the car is now, facing the way it faces."""
         with self._lock:
+            self._asked += 1
+            asked = self._asked
             if on:
                 self._blocks, self._slow, self.note = [], {}, ""
-                self._replan()
-            self.driving = on and self.can_drive and self.position is not None and self.plan is not None
+            else:
+                self.driving = False
+        if on:
+            self._replan()
+            with self._lock:
+                if asked == self._asked:          # nobody pressed stop meanwhile
+                    self.driving = self.can_drive and self.position is not None and self.plan is not None
 
     def replan(self) -> bool:
-        with self._lock:
+        """For the driving loop: plans again from where the car is. False if there is no way."""
+        if not self._background:
             self._replan()
             return self.plan is not None
+        if not self.waiting:
+            self.waiting = True
+            threading.Thread(target=self._replan_and_tell, daemon=True).start()
+        return True
+
+    def _replan_and_tell(self) -> None:
+        try:
+            self._replan()
+        finally:
+            self.waiting = False
 
     def go_around(self, x: float, y: float, side: float) -> None:
         """Remembers something in the way; the next plan passes it `side` metres to the left."""
@@ -116,7 +144,7 @@ class AppState:
     def configure(self, drive: DriveSettings, car: CarProfile) -> None:
         with self._lock:
             self._drive, self._car = drive, car
-            self._replan()
+        self._replan()
 
     def plan_json(self) -> dict:
         with self._lock:

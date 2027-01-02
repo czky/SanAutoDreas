@@ -25,6 +25,9 @@ import numpy as np
 
 from .. import BUILD_DIR, GAME_DIR
 from ..config import CarProfile, Settings
+from ..tyres import GRAVITY, HEAVY, Ride, advance, steer, wheel_angle
+from ..gamemap import in_zones
+from ..ground import NOTHING, OBSTACLE, PARKED, ROAD
 from ..minimap import (ARROW_BIAS, ARROW_SIZE, NORTH_SIZE, RADAR_HEIGHT, RADAR_WIDTH, RANGE_MAX, RANGE_ON_FOOT,
                        Fix, geometry_for)
 from ..paths import load_graph
@@ -36,40 +39,48 @@ from ..tracker import Tracker, load_localizer
 from .scoring import ROUTES_FILE, score
 
 DT = 0.05
+RAIN = 0.8           # grip on a wet road, as a share of a dry one
 LIMIT = 4.5          # metres off the line that count as leaving the road
 FRAME = (1024, 768)
 
 
 class SimCar:
-    """Turns at up to `turn_rate`, which builds up with a lag after a delay, limited by grip."""
+    """Answers the keys as the game does: see tyres.py."""
     def __init__(self, x: float, y: float, heading: float, car: CarProfile = CarProfile()):
         self.x, self.y, self.heading, self.camera = x, y, heading, heading
-        self.speed, self.wheel, self.car, self.crashes = 0.0, 0.0, car, 0
-        self._queue = [0] * (round(car.steer_delay / DT) + 1)
+        self.speed, self.side, self.wheel, self.turn, self.car, self.crashes = 0.0, 0.0, 0.0, 0.0, car, 0
+        self.hits: list[tuple[int, int, int]] = []       # x, y, speed
+        self._queue = [(0, set())] * round(car.steer_delay / DT * 5)       # keys on their way, one entry per fifth of a tick
 
-    def step(self, keys: set[str], names, free=lambda x, y: True) -> None:
-        self._queue.append((names.left in keys) - (names.right in keys))
-        self.wheel += (self._queue.pop(0) - self.wheel) * min(1.0, DT / self.car.steer_lag)
-        rate = self.wheel * max(-self.car.turn_rate, min(self.speed / self.car.min_radius, self.car.turn_rate,
-                                                         self.car.fast_turn / max(abs(self.speed), 1)))
-        rate = math.copysign(min(abs(rate), self.car.grip / max(abs(self.speed), 1)), rate)
-        left = math.sqrt(max(0.1, 1 - (rate * self.speed / self.car.grip) ** 2))     # grip left for the pedals
-        if names.handbrake in keys:
-            self.speed -= math.copysign(min(abs(self.speed), 5.0 * DT), self.speed)
-        elif names.brake in keys:
-            self.speed = max(0.0, self.speed - self.car.brake * left * DT) if self.speed > 0.2 else max(-8.0, self.speed - 4 * DT)
-        elif names.accelerate in keys:
-            self.speed += (self.car.accel * max(0.0, 1 - self.speed / self.car.top_speed) * left if self.speed >= 0 else 8.0) * DT
-        self.speed -= math.copysign(min(abs(self.speed), 0.3 * DT), self.speed)
-        self.heading += rate * DT
-        x = self.x - math.sin(self.heading) * self.speed * DT
-        y = self.y + math.cos(self.heading) * self.speed * DT
+    def step(self, sent: set[str], names, free=lambda x, y: True, slope: float = 0.0, load: float = 1.0,
+             thick: bool = False) -> None:
+        car, h = self.car, DT / 5
+        for _ in range(5):
+            self._queue.append(((names.left in sent) - (names.right in sent), sent))
+            key, keys = self._queue.pop(0)
+            self.wheel = float(steer(car, self.wheel, key, h))
+            v, brakes = self.speed, names.handbrake in keys
+            if names.brake in keys and not brakes:
+                brakes, push = v > 0.2, -4.0 if v > -8.0 else 0.0
+            elif names.accelerate in keys:
+                push = car.pull(v) if v >= 0 else 8.0
+            else:
+                push = -math.copysign(min(car.coast, abs(v) / h), v)
+            self.side, self.speed, self.turn = map(float, advance(car, self.side, v, self.turn, wheel_angle(car, self.wheel, abs(v)),
+                                                                  push, brakes, load, h))
+            if abs(self.speed) > 0.5:
+                self.speed -= (GRAVITY * slope + (car.thick_air * v * abs(v) if thick else 0.0)) * h
+            self.heading += self.turn * h
+        x = self.x - (math.sin(self.heading) * self.speed + math.cos(self.heading) * self.side) * DT
+        y = self.y + (math.cos(self.heading) * self.speed - math.sin(self.heading) * self.side) * DT
         end = 2.2 * math.copysign(1, self.speed)          # the bumper that leads
         if free(x, y) and free(x - math.sin(self.heading) * end, y + math.cos(self.heading) * end):
             self.x, self.y = x, y
         else:
-            self.crashes += abs(self.speed) > 2.0
-            self.speed = 0.0
+            if abs(self.speed) > 2.0:
+                self.crashes += 1
+                self.hits.append((round(self.x), round(self.y), round(self.speed)))
+            self.speed = self.side = 0.0
         self.camera += math.remainder(self.heading - self.camera, math.tau) * 0.15    # the view swings behind
 
     @property
@@ -129,7 +140,7 @@ class RadarEye:
 
 
 class NoisyEye:
-    """Stands in for the radar: the true position one tick ago, with errors like those seen in the game.
+    """Stands in for the radar: the true position half a tick ago, with errors like those seen in the game.
 
     Mostly a few decimetres, but now and then a reading sits metres to one
     side for some ticks, where the map has little detail.
@@ -149,16 +160,21 @@ class NoisyEye:
         dx, dy, da = self._rng.normal(0.0, (0.35, 0.35, 0.012))
         fix = Fix(car.x + dx + self._jump[0], car.y + dy + self._jump[1], car.camera, car.radar_range, 0.95, car.heading + da)
         late, self._last = self._last or fix, fix
-        return late
+        # the picture is about half a tick old
+        return replace(fix, x=(fix.x + late.x) / 2, y=(fix.y + late.y) / 2, facing=(fix.facing + late.facing) / 2)
 
 
 class World:
     """What the car can hit: round blocks, and walls along both sides of the roads on the route."""
     WALL = 9.0       # metres from the line
 
-    def __init__(self):
+    def __init__(self, ground=None, z: float = 0.0, drag=None):
         self.blocks: list[tuple[float, float, float]] = []     # x, y, radius
+        self.ground, self.z, self.off_road = ground, z, 0         # off_road: ticks spent on pavements and grass
         self._cells: set[tuple[int, int]] | None = None
+        self._drag = np.zeros((0, 8)) if drag is None else drag
+        self._ride: Ride | None = None
+        self.wet = 1.0                   # grip of the road, as a share of what it is when dry
 
     def wall_in(self, line: np.ndarray) -> None:
         """Puts walls everywhere except near this line; call again to open more roads."""
@@ -169,8 +185,41 @@ class World:
             cells.update((x + i, y + j) for i, j in disc)
         self._cells = cells
 
+    def slope(self, car: "SimCar") -> float:
+        """How steeply the ground rises under the car, and keeps track of its height."""
+        if self.ground is None:
+            return 0.0
+        d = 2.0
+        xs = [car.x, car.x - math.sin(car.heading) * d, car.x + math.sin(car.heading) * d]
+        ys = [car.y, car.y + math.cos(car.heading) * d, car.y - math.cos(car.heading) * d]
+        high, kind = self.ground.at(xs, ys, self.z)
+        if kind[0] not in (NOTHING, OBSTACLE):
+            self.z = float(high[0])
+            self.off_road += kind[0] != ROAD
+        rise = (high[1] - high[2]) / (2 * d)
+        return float(np.clip(rise, -0.5, 0.5)) if (kind != NOTHING).all() and (kind != OBSTACLE).all() else 0.0
+
+    def load(self, car: "SimCar") -> float:
+        """Share of the car's weight on its wheels; less over a hilltop, and counted as less in the rain."""
+        if self.ground is None:
+            return self.wet
+        sin, cos = math.sin(car.heading) * Ride.AXLE, math.cos(car.heading) * Ride.AXLE
+        high, kind = self.ground.at([car.x - sin, car.x + sin], [car.y + cos, car.y - cos], self.z)
+        if np.isin(kind, (NOTHING, OBSTACLE)).any():
+            self._ride = None
+            return self.wet
+        self._ride = self._ride or Ride(*map(float, high))
+        (f0, b0), (f1, b1) = self._ride._ground, map(float, high)
+        loads = [self._ride.step(f0 + (f1 - f0) * k / 5, b0 + (b1 - b0) * k / 5, DT / 5) for k in range(1, 6)]
+        return min(sum(loads) / 5, HEAVY) * self.wet
+
+    def thick_air(self, car: "SimCar") -> bool:
+        return bool(in_zones(self._drag, car.x, car.y, self.z)[0])
+
     def free(self, x: float, y: float) -> bool:
         if any(math.hypot(x - bx, y - by) < r for bx, by, r in self.blocks):
+            return False
+        if self.ground is not None and int(self.ground.at(x, y, self.z)[1]) in (OBSTACLE, PARKED):
             return False
         return self._cells is None or (round(x), round(y)) in self._cells
 
@@ -182,13 +231,20 @@ class SimRun:
         self.state, self.settings, self.car, self.eye = state, settings, car, eye
         self.world, self.pilot = world or World(), Pilot(state, settings)
         self.now, self.blind_until, self.keys, self.log = 0.0, -1.0, set(), []
+        self.late, self._busy, self._rng = 0.0, 0, np.random.default_rng(0)     # late: how often the computer is busy elsewhere
 
     def step(self) -> None:
         car = self.car
-        fix = None if self.now < self.blind_until else self.eye.look(car, self.now)
-        self.keys = self.pilot.tick(self.now, fix)
+        if self._busy:
+            self._busy -= 1             # the keys stay as they were
+        else:
+            fix = None if self.now < self.blind_until else self.eye.look(car, self.now)
+            self.keys = self.pilot.tick(self.now, fix)
+            if self._rng.random() < self.late:
+                self._busy = int(self._rng.integers(1, 5))
         self.log.append((self.now, car.x, car.y, car.heading, car.speed))
-        car.step(self.keys, self.settings.keys, self.world.free)
+        car.step(self.keys, self.settings.keys, self.world.free, self.world.slope(car), self.world.load(car),
+                 self.world.thick_air(car))
         self.now += DT
 
 
@@ -204,11 +260,13 @@ def start_pose(graph, settings: Settings, start, goal) -> tuple[float, float, fl
     return float(x), float(y), math.atan2(-d[0], d[1])
 
 
-def drive(graph, settings: Settings, start, goal, true_car: CarProfile, eye, trouble=None) -> dict:
+def drive(graph, settings: Settings, start, goal, true_car: CarProfile, eye, trouble=None, late: float = 0.0,
+          wet: float = 1.0) -> dict:
     """Drives one route in virtual time. Returns scores plus the path and line for drawing.
 
     `trouble` is a random generator: it adds walls, a few blocks on the road
-    and moments without radar.
+    and moments without radar. `late` is the chance per tick that the next few do not happen,
+    `wet` the grip there is as a share of the usual.
     """
     pose = start_pose(graph, settings, start, goal)
     if pose is None:
@@ -220,7 +278,10 @@ def drive(graph, settings: Settings, start, goal, true_car: CarProfile, eye, tro
     if not state.driving:
         return {"result": "no route"}
     line, first_id, length, planned = state.line, state.route_id, state.route["length"], state.plan.seconds
-    run, lost = SimRun(state, settings, SimCar(*pose, true_car), eye), []
+    world = World(graph.ground, float(graph.ground.node_z[graph.nearest(*start)]) if graph.ground else 0.0, graph.drag)
+    run, lost = SimRun(state, settings, SimCar(*pose, true_car), eye, world), []
+    world.wet = wet
+    run.late = late if trouble is None else max(late, 0.01)
     if trouble is not None:
         run.world.wall_in(line)
         for i in trouble.choice(np.arange(40, len(line) - 25), max(1, int(length / 1200)), replace=False):
@@ -238,11 +299,12 @@ def drive(graph, settings: Settings, start, goal, true_car: CarProfile, eye, tro
     log = np.array(run.log)
     left = math.hypot(run.car.x - goal[0], run.car.y - goal[1])
     end = math.hypot(line[-1, 0] - goal[0], line[-1, 1] - goal[1])
-    out = {"length_m": round(length), "seconds": round(run.now), "planned_s": round(planned), "crashes": run.car.crashes,
+    out = {"length_m": round(length), "seconds": round(run.now, 1), "planned_s": round(planned, 1), "crashes": run.car.crashes, "off_road_s": round(world.off_road * DT, 1),
            "replans": stops} | score(log[:, 0], log[:, 1:3], log[:, 3], log[:, 4], line)
     out["result"] = ("timeout" if state.driving else "gave up" if left > end + 20 else
+                     "crashed" if trouble is None and run.car.crashes else
                      "ran wide" if trouble is None and out["off_line_max_m"] > LIMIT else "ok")
-    return out | {"_path": log[:, 1:3], "_line": line}
+    return out | {"_path": log[:, 1:3], "_line": line, "_crash": run.car.hits[:3]}
 
 
 def draw_run(name: str, run: dict) -> str:
@@ -280,10 +342,11 @@ def random_routes(graph, count: int, seed: int) -> dict[str, dict]:
 
 def vary(car: CarProfile, spread: float, rng) -> CarProfile:
     """A car that differs from its profile by up to `spread`, as a real one would."""
-    f = rng.uniform(1 - spread, 1 + spread, 8)
-    return replace(car, turn_rate=car.turn_rate * f[0], min_radius=car.min_radius * f[1],
-                   steer_lag=car.steer_lag * f[2], steer_delay=car.steer_delay * f[3],
-                   accel=car.accel * f[4], brake=car.brake * f[5], grip=car.grip * f[6], fast_turn=car.fast_turn * f[7])
+    f = dict(zip(("steer_lag", "steer_power", "steer_delay", "spin", "stiffness", "grip", "brake", "accel"),
+                 rng.uniform(1 - spread, 1 + spread, 8)))
+    # how the grip is shared between front and back decides whether it spins: cars differ little in that
+    return replace(car, balance=car.balance * rng.uniform(1 - spread / 5, 1 + spread / 5),
+                   pulls=tuple(p * f["accel"] for p in car.pulls), **{k: getattr(car, k) * v for k, v in f.items()})
 
 
 _worker: dict = {}
@@ -296,21 +359,21 @@ def _init(settings: Settings, vision: bool) -> None:
 
 
 def _job(args) -> tuple[str, dict]:
-    name, spec, spread, seed, trouble = args
+    name, spec, spread, seed, trouble, rain = args
     rng, settings, eye = np.random.default_rng(seed), _worker["settings"], _worker["eye"]
     if eye is None:
         eye = NoisyEye(seed)
     else:
         eye.restart()
     run = drive(_worker["graph"], settings, spec["start"], spec["goal"], vary(settings.car, spread, rng), eye,
-                rng if trouble else None)
-    if run["result"] in ("ran wide", "gave up", "timeout"):
+                rng if trouble else None, wet=RAIN if rain else 1.0)
+    if run["result"] in ("crashed", "ran wide", "gave up", "timeout"):
         run["picture"] = draw_run(name, run)
     return name, {k: v for k, v in run.items() if not k.startswith("_")}
 
 
 def main(settings: Settings, names: list[str], random: int = 0, seed: int = 0, spread: float = 0.15,
-         vision: bool = False, trouble: bool = False) -> bool:
+         vision: bool = False, trouble: bool = False, rain: bool = False) -> bool:
     """Runs the routes, prints a table and returns whether all were fine."""
     routes = tomllib.loads(ROUTES_FILE.read_text(encoding="utf-8"))
     unknown = set(names) - set(routes)
@@ -322,19 +385,19 @@ def main(settings: Settings, names: list[str], random: int = 0, seed: int = 0, s
         routes = {}
     if random:
         routes |= random_routes(load_graph(GAME_DIR / "data" / "Paths"), random, seed)
-    jobs = [(name, spec, spread, seed * 100_000 + i, trouble) for i, (name, spec) in enumerate(routes.items())]
+    jobs = [(name, spec, spread, seed * 100_000 + i, trouble, rain) for i, (name, spec) in enumerate(routes.items())]
     began = time.perf_counter()
     with ProcessPoolExecutor(initializer=_init, initargs=(settings, vision)) as pool:
         results = dict(pool.map(_job, jobs, chunksize=max(1, len(jobs) // 64)))
     took = time.perf_counter() - began
     shown = results if len(results) <= 12 else {n: r for n, r in results.items() if r["result"] != "ok"}
     if shown:
-        print(f"{'route':18s} {'result':13s} {'length':>7s} {'time':>6s} {'mean':>8s} {'off line p95 / max':>19s} {'swerves/km':>11s} {'crashes':>8s}")
+        print(f"{'route':18s} {'result':13s} {'length':>7s} {'time':>8s} {'mean':>8s} {'off line p95 / max':>19s} {'swerves/km':>11s} {'crashes':>8s}")
     for name, r in sorted(shown.items(), key=lambda kv: -kv[1].get("off_line_max_m", 99))[:25]:
         if r["result"] == "no route":
             print(f"{name:18s} no route")
             continue
-        print(f"{name:18s} {r['result']:13s} {r['length_m']:5d} m {r['seconds']:4d} s {r['mean_kmh']:3d} km/h "
+        print(f"{name:18s} {r['result']:13s} {r['length_m']:5d} m {r['seconds']:6.1f} s {r['mean_kmh']:3d} km/h "
               f"{r['off_line_p95_m']:8.1f} / {r['off_line_max_m']:5.1f} m {r['swerves_per_km']:11.1f} {r['crashes']:8d}")
     done = [r for r in results.values() if r["result"] != "no route"]
     good = [r for r in done if r["result"] == "ok"]

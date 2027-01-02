@@ -2,8 +2,8 @@
 
 Bench() does only what is missing: starts the game if it is not running, loads
 the save if it sits in the main menu, leaves the pause menu, and nothing at
-all if the game is ready. Between runs the car is moved and repaired in
-place, which takes a few seconds, instead of loading anything again.
+all if the game is ready. Between runs the car is moved, which takes a few
+seconds, instead of loading anything again. A damaged one is swapped for a new one.
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from ..gamemem import OFF_MATRIX, OFF_MODEL, PLAYER_PED, PLAYER_VEHICLE, Game
 from ..launch import start
 
 VEHICLE_HEALTH = 0x4C0
+DAMAGE = 0x5A0           # of cars: float, then bytes for the engine, 4 wheels and 6 doors, one unused, 2 x uint32 for lights and body panels
+PED_HEALTH, PED_MOST = 0x540, 0x544      # the driver's, and how much it can be
 # Model ids that are not ordinary road cars: bikes, boats, aircraft, trailers, trains, RC toys.
 NOT_CARS = {
     461, 462, 463, 468, 471, 481, 509, 510, 521, 522, 523, 581, 586,
@@ -45,6 +47,15 @@ def model_id(name: str) -> int:
     return names[name.lower()]
 
 
+def same_model(profile: str) -> str | None:
+    """The vehicle a car profile is named after, or None if the game has none of that name."""
+    try:
+        model_id(profile)
+        return profile
+    except SystemExit:
+        return None
+
+
 class Bench:
     """The running game, ready for a test."""
 
@@ -63,12 +74,26 @@ class Bench:
     def vehicle(self) -> int:
         return self.game.read(PLAYER_VEHICLE, "<I")
 
+    def model(self) -> int:
+        """Model number of the car the player sits in, 0 if none."""
+        return self.game.read(self.vehicle + OFF_MODEL, "<H") if self.vehicle else 0
+
     def need_focus(self) -> None:
         if not capture.is_foreground(self.hwnd):
             raise SystemExit("the game lost focus; stopped")
 
     def health(self) -> float:
         return self.game.read(self.vehicle + VEHICLE_HEALTH, "<f") if self.vehicle else 0.0
+
+    def broken(self, car: int = 0) -> bool:
+        """Whether anything on this car (the player's) is dented, burst, loose or off. The game keeps this apart from its health."""
+        return any(self.game.read((car or self.vehicle) + DAMAGE, "<f11BxII")[1:])
+
+    def undamaged(self) -> bool:
+        return self.health() >= 1000.0 and not self.broken()
+
+    def driver_health(self) -> float:
+        return self.game.read(self.game.read(PLAYER_PED, "<I") + PED_HEALTH, "<f")
 
     def upright(self) -> bool:
         matrix = self.game.read(self.vehicle + OFF_MATRIX, "<I")
@@ -95,14 +120,15 @@ class Bench:
             time.sleep(0.05)
 
     def place_car(self, x: float, y: float, z: float, heading: float) -> None:
-        """Stand the car on the road, repaired. Held in place while the area loads, then lowered."""
+        """Stand the car on the road, its driver in good health. Held in place while the area loads, then lowered."""
         me = self.game.truth()
         near = math.hypot(me.x - x, me.y - y) < 150.0        # the area is loaded already
         end = time.monotonic() + (0.5 if near else 3.0)
         while time.monotonic() < end:
             self.game.place(x, y, z + 1.0, heading)
             time.sleep(0.05)
-        self.game.write(self.vehicle + VEHICLE_HEALTH, "<f", 1000.0)
+        ped = self.game.read(PLAYER_PED, "<I")               # what hurts the driver adds up over many laps
+        self.game.write(ped + PED_HEALTH, "<f", self.game.read(ped + PED_MOST, "<f"))
         time.sleep(1.0 if near else 2.0)
 
     def _enter(self, car: dict) -> bool:
@@ -122,16 +148,23 @@ class Bench:
     def get_in_car(self, name: str | None = None) -> str:
         """Puts the player in a parked car: the named model, or any ordinary one.
 
-        A suitable car the player already sits in is repaired and kept.
+        A suitable car the player already sits in is kept if it is undamaged, or else swapped for a new one.
         """
         wanted = model_id(name) if name else None
+        if self.driver_health() <= 0.0:
+            deadline = time.monotonic() + 30.0             # the game brings the player back at a hospital
+            while self.driver_health() <= 0.0 and time.monotonic() < deadline:
+                time.sleep(0.5)
+            time.sleep(8.0)
         if self.game.truth().interior != 0:
             self.leave_building()
         if self.vehicle:
-            model = self.game.read(self.vehicle + OFF_MODEL, "<H")
+            model = self.model()
             if (model == wanted if wanted else model not in NOT_CARS) and self.health() > 0:
                 self.game.write(self.vehicle + VEHICLE_HEALTH, "<f", 1000.0)     # also puts out a fire
-                return f"reusing the car (model {model})"
+                if not self.broken():
+                    return f"reusing the car (model {model})"
+                wanted = model
             self.need_focus()
             keys.tap(SETTINGS.keys.enter_vehicle)
             deadline = time.monotonic() + 8.0
@@ -139,7 +172,7 @@ class Bench:
                 time.sleep(0.2)
             time.sleep(1.5)
         if wanted:
-            return self._fetch(name, wanted)
+            return self._fetch(name or "new car", wanted)
         for spot in SPOTS:
             if spot is not None:
                 self.hold_at(*spot, seconds=2.5)
@@ -153,12 +186,12 @@ class Bench:
         raise SystemExit("no car could be entered")
 
     def _fetch(self, name: str, model: int) -> str:
-        """Has the game park this model on the runway and gets in."""
+        """Has the game park an undamaged car of this model on the runway and gets in."""
         x, y, z = DELIVERY
 
         def parked():
             return [v for v in self.game.vehicle_list()
-                    if v["model"] == model and math.hypot(v["x"] - x, v["y"] - y) < 30]
+                    if v["model"] == model and math.hypot(v["x"] - x, v["y"] - y) < 30 and not self.broken(v["at"])]
 
         if not parked():
             self.hold_at(x + 300.0, y, z + 1.0, seconds=1.5)

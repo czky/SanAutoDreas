@@ -8,6 +8,7 @@ on to the same destination.
 """
 from __future__ import annotations
 
+import ctypes
 import math
 import threading
 import time
@@ -24,7 +25,7 @@ from .server import AppState, serve
 from .tracker import Tracker, load_localizer
 
 COVERED = "Another window covers the game's radar"
-LOG_HEADER = "t,x,y,facing_deg,speed,turn_rate,target,steer,throttle,keys,seen,off,status,route\n"
+LOG_HEADER = "t,x,y,facing_deg,speed,turn_rate,target,steer,throttle,keys,seen,off,status,route,raw_x,raw_y,raw_facing,took\n"
 
 
 class KeyState:
@@ -65,7 +66,7 @@ def run(settings: Settings = SETTINGS, port: int | None = None, hz: float = 20.0
     port = port or settings.web.port
     tracker = Tracker(load_localizer())
     state = AppState(load_graph(GAME_DIR / "data" / "Paths"), settings.drive, settings.car,
-                     can_drive=not watch_only)
+                     can_drive=not watch_only, background=True)
     server = serve(state, port)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"map at http://127.0.0.1:{port}/  style {settings.style}, car {settings.car.name}", flush=True)
@@ -73,6 +74,8 @@ def run(settings: Settings = SETTINGS, port: int | None = None, hz: float = 20.0
     if log:
         log.write(LOG_HEADER)
 
+    # Late key presses are crashes: other programs may wait.
+    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x80)        # HIGH_PRIORITY_CLASS
     held, pilot = KeyState(), Pilot(state, settings)
     cap, hwnd, last_unpause, lost, covered = None, 0, 0.0, 0, False
     try:
@@ -121,7 +124,9 @@ def run(settings: Settings = SETTINGS, port: int | None = None, hz: float = 20.0
                     log.write(f"{now:.3f},{x:.1f},{y:.1f},{math.degrees(facing):.1f},{pilot.speed:.1f},"
                               f"{pilot.turn_rate:.2f},{pilot.follower.target:.1f},{pilot.cmd.steer:.2f},"
                               f"{pilot.cmd.throttle:.2f},{''.join(sorted(down))},{int(fix is not None)},"
-                              f"{pilot.follower.off:.1f},{pilot.cmd.status},{state.route_id}\n")
+                              f"{pilot.follower.off:.1f},{pilot.cmd.status},{state.route_id},"
+                              + (f"{fix.x:.2f},{fix.y:.2f},{math.degrees(fix.facing if fix.facing is not None else fix.heading):.2f}"
+                                 if fix else ",,") + f",{time.monotonic() - now:.4f}\n")
                     log.flush()
             time.sleep(max(0.0, 1.0 / hz - (time.monotonic() - now)))
     finally:

@@ -6,7 +6,8 @@ import numpy as np
 
 from drivebot import GAME_DIR
 from drivebot.config import CarProfile, KeySettings
-from drivebot.driver import KeyMixer, MotionEstimator, Plan, RouteFollower
+from drivebot.driver import KeyMixer, Plan, RouteFollower
+from drivebot.estimate import AGE, Estimate
 from drivebot.harness.sim import DT, SimCar
 from drivebot.paths import RoadGraph
 
@@ -21,13 +22,22 @@ def car_on(line, profile=CarProfile()) -> SimCar:
 
 def simulate(line, cfg, profile, car, seconds=900.0):
     """Drives `car` along `line`. Returns (status, seconds taken, furthest from the line, top speed)."""
-    follower, mixer, motion = RouteFollower(Plan(line, cfg, profile)), KeyMixer(), MotionEstimator()
+    follower, mixer, motion, names = RouteFollower(Plan(line, cfg, profile)), KeyMixer(), Estimate(profile), KeySettings()
     t = worst = top = 0.0
     while t < seconds:
-        cmd = follower.update(car.x, car.y, car.heading, *motion.update(t, car.x, car.y, car.heading))
+        for seconds_held, wheel, pedal in follower.foresight.held(DT):
+            motion.predict(seconds_held, wheel, pedal)
+        ahead, aside = car.speed * AGE, car.side * AGE            # the radar shows where it was a moment ago
+        motion.correct(DT, car.x + math.sin(car.heading) * ahead + math.cos(car.heading) * aside,
+                       car.y - math.cos(car.heading) * ahead + math.sin(car.heading) * aside, car.heading)
+        x, y, facing, speed, side, turn = map(float, motion.s[:6])
+        cmd = follower.update(x, y, facing, speed, turn, side=side)
         if cmd.status != "driving":
             return cmd.status, t, worst, top
-        car.step(mixer.keys(cmd), KeySettings())
+        down = mixer.keys(cmd)
+        follower.foresight.keys = ((names.left in down) - (names.right in down) + 0.0,
+                                   (names.accelerate in down) - (names.brake in down) + 0.0)
+        car.step(down, names)
         worst = max(worst, follower.off)
         top, t = max(top, car.speed), t + DT
     return "timeout", t, worst, top
